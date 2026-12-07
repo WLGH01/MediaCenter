@@ -7,6 +7,8 @@ import { notify } from '../../utils/notify';
 import Modal from '../feedback/Modal';
 import { useClickOutside } from '../../hooks/useClickOutside';
 import { STORAGE_PREFIX } from '../../config';
+import { SearchIcon } from '../base/Icons';
+import { OPEN_COMMAND_PALETTE_EVENT } from './CommandPalette';
 
 export default function Navbar() {
     const { t } = useTranslation();
@@ -76,10 +78,22 @@ export default function Navbar() {
     return (
         <>
             <nav className="navbar">
-                <Link to="/" className="navbar-brand">
-                    <img className="brand-icon" src="/favicon.svg" alt="MediaCenter" width="36" height="36" />
-                    {t('nav.brand')}
-                </Link>
+                <div className="navbar-left">
+                    <Link to="/" className="navbar-brand">
+                        <img className="brand-icon" src="/favicon.svg" alt="MediaCenter" width="36" height="36" />
+                        {t('nav.brand')}
+                    </Link>
+                    <button
+                        type="button"
+                        className="nav-search-trigger"
+                        onClick={() => window.dispatchEvent(new Event(OPEN_COMMAND_PALETTE_EVENT))}
+                        title={t('cmd.triggerHint')}
+                    >
+                        <SearchIcon size={15} />
+                        <span className="nav-search-label">{t('common.search')}</span>
+                        <span className="nav-search-kbd">Ctrl+K</span>
+                    </button>
+                </div>
                 {/* 汉堡菜单按钮 */}
                 <button className={`navbar-toggle ${menuOpen ? 'open' : ''}`} onClick={() => setMenuOpen((v) => !v)} aria-label="Toggle navigation menu">
                     <span></span>

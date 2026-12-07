@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Api } from '../../api';
 import type { Tag } from '../../types';
@@ -22,6 +23,7 @@ interface EditingRow {
 
 export default function TagsPage() {
     const { t } = useTranslation();
+    const navigate = useNavigate();
     const [tags, setTags] = useState<Tag[]>([]);
     const [total, setTotal] = useState(0);
     const [totalPages, setTotalPages] = useState(1);
@@ -192,7 +194,13 @@ export default function TagsPage() {
                                             return (
                                                 <tr key={tag.id} className={isEditing ? 'row-editing' : ''}>
                                                     <td>
-                                                        <span className="tag-badge">{tag.name}</span>
+                                                        <span
+                                                            className="tag-badge tag-clickable"
+                                                            onClick={() => navigate('/library?tags=' + encodeURIComponent(tag.name))}
+                                                            title={t('library.filterByTag')}
+                                                        >
+                                                            #{tag.name}
+                                                        </span>
                                                     </td>
                                                     <td>
                                                         {isEditing ? (

@@ -1,14 +1,16 @@
 import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Api } from '../api';
 import { notify } from '../utils/notify';
+import { usePlaylistStore } from '../stores/playlist';
 import MediaCard from '../components/list/MediaCard';
 import Pagination from '../components/list/Pagination';
 import LoadingState from '../components/feedback/LoadingState';
 import EmptyState from '../components/feedback/EmptyState';
 import Modal from '../components/feedback/Modal';
 import { showConfirm } from '../components/feedback/ConfirmDialog';
+import { CloseIcon, PlayIcon } from '../components/base/Icons';
 import type { Media } from '../types';
 
 const PAGE_SIZE = 12;
@@ -24,25 +26,24 @@ interface Collection {
 
 /**
  * 收藏夹页面（/collections）
- * - 收藏夹列表（创建/编辑/删除）
- * - 选中收藏夹后：媒体网格 + 搜索 + 类型筛选 + 作者筛选 + 分页
+ * - 收藏夹卡片切换（创建/编辑/删除）
+ * - 选中收藏夹后：一键播放全部 + 分段排序 + 多维筛选 + 快捷移出
  */
 export default function CollectionsPage() {
     const { t } = useTranslation();
+    const navigate = useNavigate();
+    const playlist = usePlaylistStore();
 
-    // 收藏夹列表
     const [collections, setCollections] = useState<Collection[]>([]);
     const [loadingCols, setLoadingCols] = useState(true);
     const [activeId, setActiveId] = useState<string | null>(null);
 
-    // 新建/编辑弹窗
     const [showEdit, setShowEdit] = useState(false);
     const [editing, setEditing] = useState<Collection | null>(null);
     const [editName, setEditName] = useState('');
     const [editDesc, setEditDesc] = useState('');
     const [saving, setSaving] = useState(false);
 
-    // 收藏夹内媒体
     const [items, setItems] = useState<Media[]>([]);
     const [page, setPage] = useState(1);
     const [totalPages, setTotalPages] = useState(1);
@@ -50,6 +51,8 @@ export default function CollectionsPage() {
     const [typeFilter, setTypeFilter] = useState('');
     const [authorFilter, setAuthorFilter] = useState('');
     const [tagFilter, setTagFilter] = useState('');
+    const [sortBy, setSortBy] = useState('createdAt');
+    const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
     const [loadingMedia, setLoadingMedia] = useState(false);
 
     const loadCollections = async () => {
@@ -57,7 +60,6 @@ export default function CollectionsPage() {
         try {
             const data = await Api.listCollections();
             setCollections(data.collections || []);
-            // 保持当前选中，若被删则回退第一个
             setActiveId((prev) => {
                 const ids = (data.collections || []).map((c) => c.id);
                 if (prev && ids.includes(prev)) return prev;
@@ -72,7 +74,6 @@ export default function CollectionsPage() {
 
     useEffect(() => { void loadCollections(); }, []);
 
-    // 切换收藏夹时重置筛选
     const selectCollection = (id: string) => {
         setActiveId(id);
         setPage(1);
@@ -82,28 +83,33 @@ export default function CollectionsPage() {
         setTagFilter('');
     };
 
-    // 加载收藏夹内媒体
-    useEffect(() => {
+    const reloadActiveMedia = () => {
         if (!activeId) return;
         setLoadingMedia(true);
-        const timer = setTimeout(() => {
-            Api.listCollectionMedia(activeId, {
-                page,
-                limit: PAGE_SIZE,
-                search: search || undefined,
-                type: typeFilter || undefined,
-                authorId: authorFilter || undefined,
-                tags: tagFilter || undefined
+        Api.listCollectionMedia(activeId, {
+            page,
+            limit: PAGE_SIZE,
+            search: search || undefined,
+            type: typeFilter || undefined,
+            authorId: authorFilter || undefined,
+            tags: tagFilter || undefined,
+            sortBy,
+            sortOrder
+        })
+            .then((data) => {
+                setItems(data.items || []);
+                setTotalPages(data.pagination?.totalPages || 1);
             })
-                .then((data) => {
-                    setItems(data.items || []);
-                    setTotalPages(data.pagination?.totalPages || 1);
-                })
-                .catch((err) => notify.error(err))
-                .finally(() => setLoadingMedia(false));
-        }, search || tagFilter ? 400 : 0); // 搜索/标签防抖
+            .catch((err) => notify.error(err))
+            .finally(() => setLoadingMedia(false));
+    };
+
+    useEffect(() => {
+        if (!activeId) return;
+        const timer = setTimeout(reloadActiveMedia, search || tagFilter ? 400 : 0);
         return () => clearTimeout(timer);
-    }, [activeId, page, search, typeFilter, authorFilter, tagFilter]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeId, page, search, typeFilter, authorFilter, tagFilter, sortBy, sortOrder]);
 
     const openCreate = () => {
         setEditing(null);
@@ -122,22 +128,20 @@ export default function CollectionsPage() {
     const handleSave = async () => {
         const name = editName.trim();
         if (!name) {
-            notify.error('请输入收藏夹名称');
+            notify.error(t('collections.nameRequired'));
             return;
         }
         setSaving(true);
         try {
             if (editing) {
                 await notify.promise(Api.updateCollection(editing.id, { name, description: editDesc.trim() }), {
-                    loading: '保存中...',
-                    success: '收藏夹已更新'
+                    loading: t('common.saving'),
+                    success: t('collections.updated')
                 });
             } else {
                 const data = await notify.run(() => Api.createCollection({ name, description: editDesc.trim() }));
-                if (data) {
-                    setActiveId(data.collection.id);
-                }
-                notify.success('收藏夹已创建');
+                if (data) setActiveId(data.collection.id);
+                notify.success(t('collections.created'));
             }
             setShowEdit(false);
             await loadCollections();
@@ -150,15 +154,15 @@ export default function CollectionsPage() {
 
     const handleDelete = (c: Collection) => {
         showConfirm({
-            message: `确定删除收藏夹 "${c.name}" 吗？收藏夹内的媒体不会被删除，只是取消收藏关系。`,
+            message: t('collections.confirmDelete', { name: c.name }),
             danger: true,
             confirmText: t('common.confirm'),
             cancelText: t('common.cancel'),
             onConfirm: async () => {
                 try {
                     await notify.promise(Api.deleteCollection(c.id), {
-                        loading: '删除中...',
-                        success: '收藏夹已删除'
+                        loading: t('common.deleting'),
+                        success: t('collections.deleted')
                     });
                     if (activeId === c.id) setActiveId(null);
                     await loadCollections();
@@ -169,17 +173,62 @@ export default function CollectionsPage() {
         });
     };
 
+    const handleRemoveMedia = async (mediaId: string) => {
+        if (!activeId) return;
+        try {
+            await notify.promise(Api.removeMediaFromCollection(activeId, mediaId), {
+                loading: t('common.deleting'),
+                success: t('collections.removedFromCollection')
+            });
+            await loadCollections();
+            reloadActiveMedia();
+        } catch (err) {
+            notify.error(err);
+        }
+    };
+
+    const handlePlayAll = async () => {
+        if (!activeId) return;
+        const data = await notify.run(() =>
+            Api.listCollectionMedia(activeId, {
+                limit: 0,
+                search: search || undefined,
+                type: typeFilter || undefined,
+                authorId: authorFilter || undefined,
+                tags: tagFilter || undefined,
+                sortBy,
+                sortOrder
+            })
+        );
+        if (!data || !data.items || data.items.length === 0) return;
+        playlist.playAll(data.items, 0);
+        navigate('/view/' + data.items[0].id);
+    };
+
+    const changeSort = (field: string) => {
+        const defaultDir = field === 'title' ? 'asc' : 'desc';
+        if (sortBy === field) {
+            setSortOrder((o) => (o === 'asc' ? 'desc' : 'asc'));
+        } else {
+            setSortBy(field);
+            setSortOrder(defaultDir);
+        }
+        setPage(1);
+    };
+
+    const sortArrow = (field: string) => (sortBy !== field ? '' : sortOrder === 'asc' ? t('library.sortAsc') : t('library.sortDesc'));
     const activeCollection = collections.find((c) => c.id === activeId);
+    const hasFilter = Boolean(search || typeFilter || authorFilter || tagFilter);
 
     return (
         <div>
             <div className="page-header">
                 <div>
-                    <h1>收藏夹</h1>
-                    <p>管理你的视频收藏，按分类、作者筛选查找</p>
+                    <h1>{t('collections.title')}</h1>
+                    <p>{t('collections.subtitle')}</p>
                 </div>
                 <div className="flex-gap-8">
-                    <button className="btn btn-primary" onClick={openCreate}>+ 新建收藏夹</button>
+                    <button className="btn btn-primary" onClick={openCreate}>+ {t('collections.newBtn')}</button>
                 </div>
             </div>
 
@@ -189,44 +238,37 @@ export default function CollectionsPage() {
                     <LoadingState />
                 ) : collections.length === 0 ? (
                     <EmptyState
-                        title="还没有收藏夹"
-                        description="点击右上角「新建收藏夹」开始创建，之后可以在媒体详情页收藏到对应收藏夹。"
+                        title={t('collections.emptyTitle')}
+                        description={t('collections.emptyDesc')}
                     />
                 ) : (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                    <div className="collection-chip-grid">
                         {collections.map((c) => (
                             <div
                                 key={c.id}
+                                className={`collection-chip${activeId === c.id ? ' active' : ''}`}
                                 onClick={() => selectCollection(c.id)}
-                                style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: '8px',
-                                    padding: '8px 14px',
-                                    border: `1px solid ${activeId === c.id ? 'var(--primary)' : 'var(--border)'}`,
-                                    borderRadius: '6px',
-                                    cursor: 'pointer',
-                                    background: activeId === c.id ? 'var(--bg-secondary)' : 'transparent'
-                                }}
                             >
-                                <div>
-                                    <div style={{ fontWeight: '500' }}>{c.name}</div>
-                                    <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>{c.mediaCount} 个媒体</div>
+                                <div className="collection-chip-info">
+                                    <div className="collection-chip-name" title={c.name}>{c.name}</div>
+                                    <div className="collection-chip-count">{t('collections.mediaCount', { count: c.mediaCount })}</div>
                                 </div>
-                                <button
-                                    className="btn btn-ghost"
-                                    style={{ padding: '2px 6px', fontSize: '12px' }}
-                                    onClick={(e) => { e.stopPropagation(); openEdit(c); }}
-                                >
-                                    编辑
-                                </button>
-                                <button
-                                    className="btn btn-ghost"
-                                    style={{ padding: '2px 6px', fontSize: '12px', color: 'var(--danger)' }}
-                                    onClick={(e) => { e.stopPropagation(); handleDelete(c); }}
-                                >
-                                    删除
-                                </button>
+                                <div className="collection-chip-actions">
+                                    <button
+                                        type="button"
+                                        className="collection-chip-btn"
+                                        onClick={(e) => { e.stopPropagation(); openEdit(c); }}
+                                    >
+                                        {t('common.edit')}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="collection-chip-btn danger"
+                                        onClick={(e) => { e.stopPropagation(); handleDelete(c); }}
+                                    >
+                                        {t('common.delete')}
+                                    </button>
+                                </div>
                             </div>
                         ))}
                     </div>
@@ -235,54 +277,115 @@ export default function CollectionsPage() {
 
             {/* 收藏夹内媒体 */}
             {activeCollection && (
-                <div className="card section-card" style={{ marginTop: '16px' }}>
-                    <div className="card-header">
-                        <h2>{activeCollection.name}（{activeCollection.mediaCount}）</h2>
+                <div className="card section-card">
+                    <div className="card-header flex-wrap">
+                        <div>
+                            <h2>{activeCollection.name} ({activeCollection.mediaCount})</h2>
+                            {activeCollection.description && (
+                                <p className="text-secondary text-sm mt-8">{activeCollection.description}</p>
+                            )}
+                        </div>
+                        {items.length > 0 && (
+                            <button className="btn btn-primary btn-sm" onClick={handlePlayAll}>
+                                <PlayIcon size={14} />
+                                {t('library.playAll')}
+                            </button>
+                        )}
                     </div>
 
-                    {/* 筛选栏：搜索 / 类型 / 作者 / 标签 */}
-                    <div className="search-bar" style={{ marginBottom: '16px' }}>
+                    {/* 筛选与排序栏 */}
+                    <div className="search-bar mb-16">
                         <div className="search-bar-group">
                             <input
                                 className="form-input"
-                                placeholder="搜索标题..."
+                                placeholder={t('collections.searchPlaceholder')}
                                 value={search}
                                 onChange={(e) => { setSearch(e.target.value); setPage(1); }}
                             />
-                            <select
-                                className="form-input form-select"
-                                value={typeFilter}
-                                onChange={(e) => { setTypeFilter(e.target.value); setPage(1); }}
-                            >
-                                <option value="">全部类型</option>
-                                <option value="video">视频</option>
-                                <option value="audio">音频</option>
-                                <option value="image">图片</option>
-                            </select>
+                            <div className="type-pills" role="tablist">
+                                {[
+                                    { value: '', label: t('library.allTypes') },
+                                    { value: 'video', label: t('library.video') },
+                                    { value: 'audio', label: t('library.audio') },
+                                    { value: 'image', label: t('library.image') }
+                                ].map((opt) => (
+                                    <button
+                                        key={opt.value || 'all'}
+                                        type="button"
+                                        role="tab"
+                                        aria-selected={typeFilter === opt.value}
+                                        className={`type-pill${typeFilter === opt.value ? ' active' : ''}`}
+                                        onClick={() => { setTypeFilter(opt.value); setPage(1); }}
+                                    >
+                                        {opt.label}
+                                    </button>
+                                ))}
+                            </div>
                             <input
                                 className="form-input"
-                                placeholder="按作者名筛选"
+                                placeholder={t('collections.authorPlaceholder')}
                                 value={authorFilter}
                                 onChange={(e) => { setAuthorFilter(e.target.value); setPage(1); }}
                             />
                             <input
                                 className="form-input"
-                                placeholder="标签表达式，如 标签A&(标签B|标签C)，!标签 排除"
+                                placeholder={t('collections.tagPlaceholder')}
                                 value={tagFilter}
                                 onChange={(e) => { setTagFilter(e.target.value); setPage(1); }}
                             />
+                            {hasFilter && (
+                                <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm"
+                                    onClick={() => {
+                                        setSearch('');
+                                        setTypeFilter('');
+                                        setAuthorFilter('');
+                                        setTagFilter('');
+                                        setPage(1);
+                                    }}
+                                >
+                                    <CloseIcon size={13} />
+                                    {t('common.clear')}
+                                </button>
+                            )}
+                        </div>
+                        <div className="search-bar-group">
+                            <span className="sort-label">{t('library.sortLabel')}</span>
+                            <div className="sort-group">
+                                {[
+                                    { key: 'createdAt', label: t('collections.sortFavTime') },
+                                    { key: 'mediaCreatedAt', label: t('collections.sortMediaTime') },
+                                    { key: 'title', label: t('library.sortByTitle') }
+                                ].map((s) => (
+                                    <button
+                                        key={s.key}
+                                        type="button"
+                                        className={`btn btn-ghost ${sortBy === s.key ? 'active' : ''}`}
+                                        onClick={() => changeSort(s.key)}
+                                    >
+                                        {s.label}
+                                        {sortArrow(s.key)}
+                                    </button>
+                                ))}
+                            </div>
                         </div>
                     </div>
 
                     {loadingMedia && items.length === 0 ? (
                         <LoadingState />
                     ) : items.length === 0 ? (
-                        <p className="muted">收藏夹为空，去媒体库收藏视频吧。</p>
+                        <p className="text-muted">{t('collections.emptyMedia')}</p>
                     ) : (
                         <>
                             <div className={`grid grid-2${loadingMedia ? ' grid-loading' : ''}`}>
                                 {items.map((item) => (
-                                    <MediaCard key={item.id} media={item} />
+                                    <MediaCard
+                                        key={item.id}
+                                        media={item}
+                                        onRemove={() => handleRemoveMedia(item.id)}
+                                        removeTitle={t('collections.removeItem')}
+                                    />
                                 ))}
                             </div>
                             <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
@@ -294,12 +397,12 @@ export default function CollectionsPage() {
             {/* 新建/编辑弹窗 */}
             <Modal
                 open={showEdit}
-                title={editing ? '编辑收藏夹' : '新建收藏夹'}
+                title={editing ? t('collections.editTitle') : t('collections.createTitle')}
                 onClose={() => setShowEdit(false)}
                 footer={
                     <>
                         <button className="btn btn-primary" onClick={handleSave} disabled={saving}>
-                            {saving ? '保存中...' : '保存'}
+                            {saving ? t('common.saving') : t('common.save')}
                         </button>
                         <button className="btn btn-secondary" onClick={() => setShowEdit(false)}>
                             {t('common.cancel')}
@@ -308,22 +411,22 @@ export default function CollectionsPage() {
                 }
             >
                 <div className="form-group">
-                    <label>名称</label>
+                    <label>{t('collections.nameLabel')}</label>
                     <input
                         className="form-input"
                         value={editName}
                         onChange={(e) => setEditName(e.target.value)}
-                        placeholder="如：喜欢的视频 / 待看"
+                        placeholder={t('collections.namePlaceholder')}
                         autoFocus
                     />
                 </div>
                 <div className="form-group">
-                    <label>描述（可选）</label>
+                    <label>{t('collections.descLabel')}</label>
                     <textarea
                         className="form-input"
                         value={editDesc}
                         onChange={(e) => setEditDesc(e.target.value)}
-                        placeholder="这个收藏夹放什么内容..."
+                        placeholder={t('collections.descPlaceholder')}
                         rows={2}
                     />
                 </div>

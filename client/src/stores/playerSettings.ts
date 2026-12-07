@@ -10,17 +10,24 @@ export interface PlayerSettings {
     playbackRate: number;
     volume: number;
     muted: boolean;
+    theaterMode: boolean;
     setStaticImageDuration(seconds: number): void;
     setAutoPlay(on: boolean): void;
     setAutoPlayVideo(on: boolean): void;
     setPlaybackRate(rate: number): void;
     setVolume(vol: number): void;
     setMuted(muted: boolean): void;
+    setTheaterMode(on: boolean): void;
 }
 
 // 节流保存
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
-function scheduleSave(data: Omit<PlayerSettings, 'setStaticImageDuration' | 'setAutoPlay' | 'setAutoPlayVideo' | 'setPlaybackRate' | 'setVolume' | 'setMuted'>) {
+function scheduleSave(
+    data: Omit<
+        PlayerSettings,
+        'setStaticImageDuration' | 'setAutoPlay' | 'setAutoPlayVideo' | 'setPlaybackRate' | 'setVolume' | 'setMuted' | 'setTheaterMode'
+    >
+) {
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
         saveTimer = null;
@@ -50,6 +57,7 @@ export const usePlayerSettings = create<PlayerSettings>((set, get) => ({
     playbackRate: saved?.playbackRate ?? DEFAULT_PLAYBACK_RATE,
     volume: saved?.volume ?? DEFAULT_VOLUME,
     muted: saved?.muted ?? false,
+    theaterMode: saved?.theaterMode ?? false,
 
     setStaticImageDuration: (seconds) => {
         set({ staticImageDuration: seconds });
@@ -78,6 +86,11 @@ export const usePlayerSettings = create<PlayerSettings>((set, get) => ({
 
     setMuted: (muted) => {
         set({ muted });
+        scheduleSave(get());
+    },
+
+    setTheaterMode: (on) => {
+        set({ theaterMode: on });
         scheduleSave(get());
     }
 }));

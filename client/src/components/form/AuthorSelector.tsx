@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Api } from '../../api';
 import type { Author } from '../../types';
@@ -12,7 +12,8 @@ interface Props {
 
 export default function AuthorSelector({ value, onChange, placeholder }: Props) {
     const { t } = useTranslation();
-    const [allAuthors, setAllAuthors] = useState<Author[]>([]);
+    const [popularAuthors, setPopularAuthors] = useState<Author[]>([]);
+    const [remoteAuthors, setRemoteAuthors] = useState<Author[] | null>(null);
     const [input, setInput] = useState(value);
     const [showDropdown, setShowDropdown] = useState(false);
     const [highlightIdx, setHighlightIdx] = useState(-1);
@@ -21,7 +22,7 @@ export default function AuthorSelector({ value, onChange, placeholder }: Props) 
 
     useClickOutside(wrapperRef, () => setShowDropdown(false));
 
-    // 同步外部 value 变化（如编辑弹窗切换媒体时）
+    // 同步外部 value 变化
     useEffect(() => {
         if (value !== prevValueRef.current) {
             setInput(value);
@@ -29,17 +30,42 @@ export default function AuthorSelector({ value, onChange, placeholder }: Props) 
         }
     }, [value]);
 
+    // 首屏拉取热门前 100 位作者
     useEffect(() => {
-        Api.listAuthors()
-            .then((data) => setAllAuthors(data.authors || []))
+        Api.listAuthors({ limit: 100, sortBy: 'mediaCount', sortOrder: 'desc' })
+            .then((data) => setPopularAuthors(data.authors || []))
             .catch(() => { });
     }, []);
 
-    // 按相关性排序：前缀匹配优先，包含匹配次之，同时搜索 name 和 altNames
-    const filtered = (() => {
-        if (!input) return [];
-        const q = input.toLowerCase();
-        const matched = allAuthors.filter((a) => {
+    // 输入时防抖远端检索
+    useEffect(() => {
+        const q = input.trim();
+        if (!q) {
+            setRemoteAuthors(null);
+            return;
+        }
+        let cancelled = false;
+        const timer = window.setTimeout(() => {
+            Api.listAuthors({ search: q, limit: 30, sortBy: 'mediaCount', sortOrder: 'desc' })
+                .then((data) => {
+                    if (!cancelled) setRemoteAuthors(data.authors || []);
+                })
+                .catch(() => { });
+        }, 180);
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+        };
+    }, [input]);
+
+    const filtered = useMemo(() => {
+        const q = input.trim().toLowerCase();
+        if (!q) return [];
+        const mergedMap = new Map<string, Author>();
+        for (const a of popularAuthors) mergedMap.set(a.id, a);
+        for (const a of remoteAuthors ?? []) mergedMap.set(a.id, a);
+
+        const matched = Array.from(mergedMap.values()).filter((a) => {
             if (a.name.toLowerCase().includes(q)) return true;
             return a.altNames?.some((alt) => alt.toLowerCase().includes(q)) ?? false;
         });
@@ -48,13 +74,14 @@ export default function AuthorSelector({ value, onChange, placeholder }: Props) 
             const aAltStarts = a.altNames?.some((alt) => alt.toLowerCase().startsWith(q)) ? 1 : 0;
             const bNameStarts = b.name.toLowerCase().startsWith(q) ? 2 : 0;
             const bAltStarts = b.altNames?.some((alt) => alt.toLowerCase().startsWith(q)) ? 1 : 0;
-            return bNameStarts + bAltStarts - (aNameStarts + aAltStarts);
+            const diff = bNameStarts + bAltStarts - (aNameStarts + aAltStarts);
+            if (diff !== 0) return diff;
+            return (b.mediaCount ?? 0) - (a.mediaCount ?? 0);
         });
-        return matched;
-    })();
+        return matched.slice(0, 25);
+    }, [input, popularAuthors, remoteAuthors]);
 
-    // 当前下拉中实际展示的列表（用于键盘导航和渲染）
-    const displayList = input ? filtered : allAuthors;
+    const displayList = input.trim() ? filtered : popularAuthors.slice(0, 20);
 
     const selectAuthor = (name: string) => {
         setInput(name);
@@ -116,16 +143,24 @@ export default function AuthorSelector({ value, onChange, placeholder }: Props) 
                             <div
                                 key={a.id}
                                 className={`tag-dropdown-item${i === highlightIdx ? ' tag-dropdown-active' : ''}`}
-                                onMouseDown={() => selectAuthor(a.name)}
+                                onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    selectAuthor(a.name);
+                                }}
                                 onMouseEnter={() => setHighlightIdx(i)}
                             >
-                                <span>{a.name}</span>
+                                <span className="tag-dropdown-main">
+                                    <span className="tag-dropdown-name">{a.name}</span>
+                                    {a.altNames && a.altNames.length > 0 && (
+                                        <span className="tag-dropdown-alt">{a.altNames.join(', ')}</span>
+                                    )}
+                                </span>
                                 <span className="tag-dropdown-count">{a.mediaCount ?? 0}</span>
                             </div>
                         ))}
                     </div>
                 )}
-                {showDropdown && input && filtered.length === 0 && allAuthors.length > 0 && (
+                {showDropdown && input.trim() && filtered.length === 0 && popularAuthors.length > 0 && (
                     <div className="tag-selector-dropdown">
                         <div className="tag-dropdown-empty">{t('admin.authors.noMatch')}</div>
                     </div>

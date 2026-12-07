@@ -1,13 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Api } from '../../api';
+import { Api, resolveApiUrl } from '../../api';
 import type { Media } from '../../types';
 import { usePlaylistStore } from '../../stores/playlist';
 import { usePlayerSettings } from '../../stores/playerSettings';
+import { usePlaybackHistory } from '../../stores/playbackHistory';
 import { useStreamToken } from '../../hooks/useStreamToken';
-import { resolveApiUrl } from '../../api';
+import { notify } from '../../utils/notify';
+import { formatDuration } from '../../utils';
 import { DEBOUNCE_MS, SIGN_URL_TTL_MARGIN, SIGN_URL_EXPIRES_PARAM, PORTRAIT_VIDEO_MAX_HEIGHT_RATIO, VIDEO_DRAG_SEEK_THRESHOLD, VIDEO_DOUBLE_CLICK_MS } from '../../config';
 import PlayerLayout from './PlayerLayout';
+import Modal from '../feedback/Modal';
+import { CameraIcon, KeyboardIcon, PipIcon, TheaterIcon } from '../base/Icons';
 
 /** 进度浮层时间格式化（浏览器原生 Intl，UTC 基准）：0 秒显示 0:00、分钟不补前导零；支持 >=24h 不进位 */
 const seekTimeFormatter = new Intl.DateTimeFormat('en-GB', {
@@ -21,14 +25,11 @@ const seekTimeFormatter = new Intl.DateTimeFormat('en-GB', {
 function formatSeekTime(seconds: number): string {
     const total = Math.max(0, Math.floor(seconds));
     const hours = Math.floor(total / 3600);
-    // Intl 只格式化不足一天的部分，避免 Date 对象对 >=24h 进位丢失真实小时数
     const dayPart = total % 86400;
-    const str = seekTimeFormatter.format(new Date(dayPart * 1000)); // "HH:MM:SS"
+    const str = seekTimeFormatter.format(new Date(dayPart * 1000));
     if (hours === 0) {
-        // 不足 1 小时：去掉 0 小时段 + 分钟不补前导零 → 0:00 / 5:00
         return str.slice(3).replace(/^0/, '');
     }
-    // >=1 小时：真实小时 + Intl 的 MM:SS（分钟/秒保留补零），小时不补前导零 → 1:00:00 / 25:00:00
     return `${hours}:${str.slice(3)}`;
 }
 
@@ -38,7 +39,6 @@ interface Props {
 
 export default function VideoPlayer({ media }: Props) {
     const { t } = useTranslation();
-    const playlist = usePlaylistStore();
     const playerSettings = usePlayerSettings();
     const videoRef = useRef<HTMLVideoElement>(null);
     const playerRef = useRef<{ dispose: () => void } | null>(null);
@@ -46,11 +46,68 @@ export default function VideoPlayer({ media }: Props) {
     const savedPlaybackRate = playerSettings.playbackRate;
     const savedVolume = playerSettings.volume;
     const savedMuted = playerSettings.muted;
+    const theaterMode = playerSettings.theaterMode;
     const { streamUrl } = useStreamToken(media.id, media.streamUrl);
-    // 竖屏视频限制宽度（px），null 表示不限制
     const [portraitMaxWidth, setPortraitMaxWidth] = useState<number | null>(null);
-    // 视频画面拖动进度浮层（拖动 seek 时显示目标时间）
     const [seekOverlay, setSeekOverlay] = useState<{ current: number; duration: number } | null>(null);
+    const [hudText, setHudText] = useState<string | null>(null);
+    const [showShortcuts, setShowShortcuts] = useState(false);
+    const hudTimerRef = useRef<number | null>(null);
+
+    const showHud = useCallback((text: string) => {
+        setHudText(text);
+        if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current);
+        hudTimerRef.current = window.setTimeout(() => {
+            hudTimerRef.current = null;
+            setHudText(null);
+        }, 1200);
+    }, []);
+
+    useEffect(() => () => {
+        if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current);
+    }, []);
+
+    const toggleTheater = useCallback(() => {
+        const next = !usePlayerSettings.getState().theaterMode;
+        usePlayerSettings.getState().setTheaterMode(next);
+        showHud(next ? t('view.theaterOn') : t('view.theaterOff'));
+    }, [showHud, t]);
+
+    const togglePip = useCallback(async () => {
+        const video = videoRef.current;
+        if (!video || !document.pictureInPictureEnabled) return;
+        try {
+            if (document.pictureInPictureElement) {
+                await document.exitPictureInPicture();
+            } else {
+                await video.requestPictureInPicture();
+            }
+        } catch {
+            /* ignore browser PiP rejection */
+        }
+    }, []);
+
+    const captureFrame = useCallback(() => {
+        const video = videoRef.current;
+        if (!video || !video.videoWidth || !video.videoHeight) return;
+        try {
+            const canvas = document.createElement('canvas');
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return;
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            const dataUrl = canvas.toDataURL('image/png');
+            const a = document.createElement('a');
+            a.href = dataUrl;
+            const stamp = formatSeekTime(video.currentTime || 0).replace(/:/g, '-');
+            a.download = `${media.title || 'frame'}-${stamp}.png`;
+            a.click();
+            notify.success(t('view.screenshotSaved'));
+        } catch {
+            notify.error(t('view.screenshotFailed'));
+        }
+    }, [media.title, t]);
 
     useEffect(() => {
         if (!videoRef.current) return;
@@ -64,24 +121,16 @@ export default function VideoPlayer({ media }: Props) {
                 autoplay: autoPlayVideo,
                 preload: 'auto',
                 fluid: true,
-                playbackRates: [0.5, 1, 1.5, 2],
-                // 桌面端保留 video.js 默认点击行为（单击 toggle 播放/暂停、双击全屏）
-                // 移动端点击由下方 tap 双击判定接管（video.js 触摸端不产生原生 click/dblclick）
+                playbackRates: [0.5, 0.75, 1, 1.25, 1.5, 2, 3],
                 userActions: { hotkeys: true }
             });
             playerRef.current = player;
 
             player.ready(() => {
-                // 应用持久化的播放速度
                 player.playbackRate(savedPlaybackRate);
-
-                // 应用持久化的音量
                 player.volume(savedVolume);
-
-                // 应用持久化的静音状态
                 player.muted(savedMuted);
 
-                // 视频全屏/退出时通知 PWAProvider 释放/恢复方向锁
                 player.on('fullscreenchange', () => {
                     const event = player.isFullscreen() ? 'vjs-fullscreen-enter' : 'vjs-fullscreen-exit';
                     document.dispatchEvent(new CustomEvent(event));
@@ -105,7 +154,6 @@ export default function VideoPlayer({ media }: Props) {
                     }
                 }
 
-                // 处理媒体播放错误：先尝试刷新签名重试，仍失败才报错
                 player.on('error', async () => {
                     const err = player.error();
                     if (!err) return;
@@ -120,7 +168,6 @@ export default function VideoPlayer({ media }: Props) {
                     console.error('[VideoPlayer] 播放错误:', errMsg, err);
                 });
 
-                // 监听倍速变化并持久化
                 player.on('ratechange', () => {
                     const rate = player.playbackRate() ?? 1;
                     if (rate !== usePlayerSettings.getState().playbackRate) {
@@ -128,9 +175,6 @@ export default function VideoPlayer({ media }: Props) {
                     }
                 });
 
-                // 监听音量/静音变化并持久化
-                // 注意：video.js 的 muted 变化只会触发 volumechange 事件（实测 mutedchange 不触发），
-                // 因此 muted 同步并入这里处理；muted 时 player.volume() 仍返回实际音量值，不会误写
                 player.on('volumechange', () => {
                     const vol = player.volume() ?? 1;
                     if (vol !== usePlayerSettings.getState().volume) {
@@ -141,43 +185,59 @@ export default function VideoPlayer({ media }: Props) {
                         usePlayerSettings.getState().setMuted(muted);
                     }
                 });
-                // 加载元数据后处理非标准分辨率适配
+
                 const el = videoRef.current;
+                let lastSavedAt = 0;
                 if (el) {
                     const onMeta = () => {
                         const vw = el.videoWidth,
                             vh = el.videoHeight;
                         if (vw > 0 && vh > 0 && vh > vw) {
-                            // 竖屏视频：限制宽度使高度不超过视口的指定比例
                             const maxH = window.innerHeight * PORTRAIT_VIDEO_MAX_HEIGHT_RATIO;
                             const maxW = maxH * (vw / vh);
                             setPortraitMaxWidth(Math.round(maxW));
                         } else {
                             setPortraitMaxWidth(null);
                         }
+                        // 断点续播
+                        const resume = usePlaybackHistory.getState().getResumeTime(media.id);
+                        if (resume > 0 && (!el.duration || resume < el.duration - 5)) {
+                            el.currentTime = resume;
+                            showHud(t('view.resumedFrom', { time: formatDuration(resume) }));
+                        }
                     };
                     el.addEventListener('loadedmetadata', onMeta, { once: true });
-                    // 如果已加载则直接触发
                     if (el.readyState >= 1) onMeta();
+
+                    const onTimeUpdate = () => {
+                        const now = Date.now();
+                        if (now - lastSavedAt < 3000) return;
+                        lastSavedAt = now;
+                        usePlaybackHistory.getState().saveProgress(media, el.currentTime, el.duration);
+                    };
+                    const onPause = () => {
+                        usePlaybackHistory.getState().saveProgress(media, el.currentTime, el.duration);
+                    };
+                    el.addEventListener('timeupdate', onTimeUpdate);
+                    el.addEventListener('pause', onPause);
                 }
 
-                // 当前媒体结束时根据播放模式处理下一项
                 player.on('ended', () => {
+                    if (videoRef.current) {
+                        usePlaybackHistory.getState().saveProgress(media, videoRef.current.duration || 0, videoRef.current.duration);
+                    }
                     const nextIdx = usePlaylistStore.getState().getNextIndex();
                     if (nextIdx >= 0) {
                         const item = usePlaylistStore.getState().queue[nextIdx];
                         if (item && item.id === media.id) {
-                            // 单曲循环（repeatOne）：直接重播，无需重新串流
                             player.currentTime(0);
                             player.play();
                         } else if (item) {
-                            // 切换到下一项，PlayerPage 会监听 store 变化自动加载
                             usePlaylistStore.setState({ currentIndex: nextIdx });
                         }
                     }
                 });
 
-                // seek 完成后检查签名是否即将过期，防抖避免频繁 seek 触发多次刷新
                 let seekTimer: ReturnType<typeof setTimeout> | null = null;
                 player.on('seeked', () => {
                     if (seekTimer) clearTimeout(seekTimer);
@@ -192,53 +252,96 @@ export default function VideoPlayer({ media }: Props) {
             });
         });
 
+        const videoSnapshot = videoRef.current;
         return () => {
             disposed = true;
+            if (videoSnapshot) {
+                usePlaybackHistory.getState().saveProgress(media, videoSnapshot.currentTime || 0, videoSnapshot.duration);
+            }
             if (playerRef.current) {
                 playerRef.current.dispose();
                 playerRef.current = null;
             }
         };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    // 键盘快捷键：无 Ctrl 时控制播放器（音量/快进快退/播放暂停）
+    // 键盘快捷键：无 Ctrl 时控制播放器（音量/快进快退/播放暂停/剧场/画中画/倍速/帮助）
     useEffect(() => {
         const el = videoRef.current;
         if (!el) return;
         const handler = (e: KeyboardEvent) => {
-            if (e.ctrlKey || e.metaKey) return;
-            if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+            if (e.ctrlKey || e.metaKey || e.altKey) return;
+            if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
             switch (e.key) {
                 case 'ArrowUp':
                     e.preventDefault();
                     el.volume = Math.min(1, (el.volume || 0) + 0.1);
                     usePlayerSettings.getState().setVolume(el.volume);
+                    showHud(`🔊 ${Math.round(el.volume * 100)}%`);
                     break;
                 case 'ArrowDown':
                     e.preventDefault();
                     el.volume = Math.max(0, (el.volume || 0) - 0.1);
                     usePlayerSettings.getState().setVolume(el.volume);
+                    showHud(`🔊 ${Math.round(el.volume * 100)}%`);
                     break;
                 case 'ArrowLeft':
                     e.preventDefault();
                     el.currentTime = Math.max(0, el.currentTime - 5);
+                    showHud(`⏪ -5s (${formatSeekTime(el.currentTime)})`);
                     break;
                 case 'ArrowRight':
                     e.preventDefault();
                     el.currentTime = Math.min(el.duration || 0, el.currentTime + 5);
+                    showHud(`⏩ +5s (${formatSeekTime(el.currentTime)})`);
                     break;
                 case ' ':
                     e.preventDefault();
                     if (el.paused) el.play().catch(() => { });
                     else el.pause();
                     break;
+                case 'm':
+                case 'M':
+                    e.preventDefault();
+                    el.muted = !el.muted;
+                    usePlayerSettings.getState().setMuted(el.muted);
+                    showHud(el.muted ? '🔇' : `🔊 ${Math.round(el.volume * 100)}%`);
+                    break;
+                case 't':
+                case 'T':
+                    e.preventDefault();
+                    toggleTheater();
+                    break;
+                case 'p':
+                case 'P':
+                    e.preventDefault();
+                    void togglePip();
+                    break;
+                case '[':
+                case ']': {
+                    e.preventDefault();
+                    const rates = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
+                    const cur = el.playbackRate || 1;
+                    const idx = rates.indexOf(cur);
+                    const nextIdx = e.key === ']' ? Math.min(rates.length - 1, (idx >= 0 ? idx : 2) + 1) : Math.max(0, (idx >= 0 ? idx : 2) - 1);
+                    const nextRate = rates[nextIdx];
+                    el.playbackRate = nextRate;
+                    usePlayerSettings.getState().setPlaybackRate(nextRate);
+                    showHud(`⚡ ${nextRate}x`);
+                    break;
+                }
+                case '?':
+                    e.preventDefault();
+                    setShowShortcuts((v) => !v);
+                    break;
             }
         };
         window.addEventListener('keydown', handler);
         return () => window.removeEventListener('keydown', handler);
-    }, []);
+    }, [showHud, toggleTheater, togglePip]);
 
-    // 视频画面手势：点按后横向滑动，跟随手指位移调整播放进度（类似主流移动端播放器）
+    // 视频画面手势：点按后横向滑动 seek / 移动端双击暂停
     useEffect(() => {
         const videoEl = videoRef.current;
         if (!videoEl) return;
@@ -252,13 +355,11 @@ export default function VideoPlayer({ media }: Props) {
             wasPlaying: boolean;
         }
         let dragState: DragState | null = null;
-        // 移动端双击判定（基于 pointerup，比 video.js tap 更即时；桌面端不参与，保留 video.js 默认）
         let lastTap = 0;
         let tapTimer: number | null = null;
 
         const onPointerDown = (e: PointerEvent) => {
             const target = e.target as HTMLElement | null;
-            // 仅响应视频画面（排除控制栏/大播放按钮等 video.js 覆盖层）
             if (target && target.closest?.('.vjs-control-bar, .vjs-big-play-button')) return;
             if (e.pointerType === 'mouse' && e.button !== 0) return;
             const cur = videoEl.currentTime || 0;
@@ -281,7 +382,6 @@ export default function VideoPlayer({ media }: Props) {
             if (!dragState.active) {
                 if (Math.abs(dx) < VIDEO_DRAG_SEEK_THRESHOLD) return;
                 dragState.active = true;
-                // 拖动期间暂停定格，便于精确拖动；松手后按原状态恢复
                 if (dragState.wasPlaying) videoEl.pause();
             }
             const width = videoEl.clientWidth || 1;
@@ -297,26 +397,21 @@ export default function VideoPlayer({ media }: Props) {
             try { videoEl.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
 
             if (active) {
-                // 拖拽 seek 结束
                 videoEl.currentTime = lastTime;
                 setSeekOverlay(null);
                 if (wasPlaying) videoEl.play().catch(() => { });
                 return;
             }
 
-            // 轻点：桌面端（mouse）交给 video.js 默认（单击 toggle / 双击全屏），不干预；
-            // 移动端触摸（touch）用 pointerup 即时判定双击 → 切换播放/暂停
             if (e.pointerType === 'mouse') return;
 
             const now = Date.now();
             if (now - lastTap < VIDEO_DOUBLE_CLICK_MS) {
-                // 第二次轻点 → 双击：立即切换播放/暂停
                 lastTap = 0;
                 if (tapTimer !== null) { window.clearTimeout(tapTimer); tapTimer = null; }
                 if (videoEl.paused) videoEl.play().catch(() => { });
                 else videoEl.pause();
             } else {
-                // 第一次轻点：等待可能的第二次轻点（双击），期间不切换
                 lastTap = now;
                 if (tapTimer !== null) window.clearTimeout(tapTimer);
                 tapTimer = window.setTimeout(() => { tapTimer = null; lastTap = 0; }, VIDEO_DOUBLE_CLICK_MS);
@@ -330,8 +425,6 @@ export default function VideoPlayer({ media }: Props) {
             }
         };
 
-        // pointer 手势：拖拽 seek + 移动端双击判定
-        // （桌面端单击/双击保留 video.js 默认；video.js 无画布拖拽 seek 能力，必须自定义）
         videoEl.addEventListener('pointerdown', onPointerDown);
         videoEl.addEventListener('pointermove', onPointerMove);
         videoEl.addEventListener('pointerup', onPointerUp);
@@ -344,20 +437,92 @@ export default function VideoPlayer({ media }: Props) {
         };
     }, [media.id]);
 
+    const actionsExtra = (
+        <>
+            <button
+                type="button"
+                className={`btn btn-sm ${theaterMode ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={toggleTheater}
+                title={`${t('view.theaterMode')} (T)`}
+            >
+                <TheaterIcon size={14} />
+                {t('view.theaterMode')}
+            </button>
+            {document.pictureInPictureEnabled && (
+                <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => void togglePip()}
+                    title={`${t('view.pip')} (P)`}
+                >
+                    <PipIcon size={14} />
+                    {t('view.pip')}
+                </button>
+            )}
+            <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={captureFrame}
+                title={t('view.screenshot')}
+            >
+                <CameraIcon size={14} />
+                {t('view.screenshot')}
+            </button>
+            <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setShowShortcuts(true)}
+                title={`${t('view.shortcuts')} (?)`}
+            >
+                <KeyboardIcon size={14} />
+            </button>
+        </>
+    );
+
     return (
-        <PlayerLayout media={media} mediaWrapperStyle={portraitMaxWidth ? { maxWidth: portraitMaxWidth } : undefined}>
-            <div className="video-gesture-wrap">
-                <video ref={videoRef} className="video-js vjs-default-skin vjs-big-play-centered" controls autoPlay={autoPlayVideo} preload="auto">
-                    <source src={streamUrl} type={media.mimeType} />
-                </video>
-                {seekOverlay && (
-                    <div className="video-seek-overlay">
-                        <span>{formatSeekTime(seekOverlay.current)}</span>
-                        <span className="seek-divider">/</span>
-                        <span>{formatSeekTime(seekOverlay.duration)}</span>
-                    </div>
-                )}
-            </div>
-        </PlayerLayout>
+        <>
+            <PlayerLayout
+                media={media}
+                mediaWrapperStyle={!theaterMode && portraitMaxWidth ? { maxWidth: portraitMaxWidth } : undefined}
+                actionsExtra={actionsExtra}
+            >
+                <div className="video-gesture-wrap">
+                    <video ref={videoRef} className="video-js vjs-default-skin vjs-big-play-centered" controls autoPlay={autoPlayVideo} preload="auto">
+                        <source src={streamUrl} type={media.mimeType} />
+                    </video>
+                    {seekOverlay && (
+                        <div className="video-seek-overlay">
+                            <span>{formatSeekTime(seekOverlay.current)}</span>
+                            <span className="seek-divider">/</span>
+                            <span>{formatSeekTime(seekOverlay.duration)}</span>
+                        </div>
+                    )}
+                    {hudText && <div className="video-hud-overlay">{hudText}</div>}
+                </div>
+            </PlayerLayout>
+
+            <Modal open={showShortcuts} title={t('view.shortcutsTitle')} onClose={() => setShowShortcuts(false)} footer={null}>
+                <div className="shortcuts-grid">
+                    <span className="shortcut-desc">{t('view.shortcutPlayPause')}</span>
+                    <span className="shortcut-keys"><span className="cmd-kbd">Space</span></span>
+                    <span className="shortcut-desc">{t('view.shortcutSeek')}</span>
+                    <span className="shortcut-keys"><span className="cmd-kbd">←</span><span className="cmd-kbd">→</span></span>
+                    <span className="shortcut-desc">{t('view.shortcutVolume')}</span>
+                    <span className="shortcut-keys"><span className="cmd-kbd">↑</span><span className="cmd-kbd">↓</span></span>
+                    <span className="shortcut-desc">{t('view.shortcutMute')}</span>
+                    <span className="shortcut-keys"><span className="cmd-kbd">M</span></span>
+                    <span className="shortcut-desc">{t('view.shortcutSpeed')}</span>
+                    <span className="shortcut-keys"><span className="cmd-kbd">[</span><span className="cmd-kbd">]</span></span>
+                    <span className="shortcut-desc">{t('view.theaterMode')}</span>
+                    <span className="shortcut-keys"><span className="cmd-kbd">T</span></span>
+                    <span className="shortcut-desc">{t('view.pip')}</span>
+                    <span className="shortcut-keys"><span className="cmd-kbd">P</span></span>
+                    <span className="shortcut-desc">{t('view.shortcutPlaylist')}</span>
+                    <span className="shortcut-keys"><span className="cmd-kbd">Ctrl</span><span className="cmd-kbd">←/→</span></span>
+                    <span className="shortcut-desc">{t('cmd.triggerHint')}</span>
+                    <span className="shortcut-keys"><span className="cmd-kbd">Ctrl+K</span></span>
+                </div>
+            </Modal>
+        </>
     );
 }

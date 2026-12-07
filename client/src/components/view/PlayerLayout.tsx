@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import type { Media } from '../../types';
 import { usePlaylistStore } from '../../stores/playlist';
 import { usePlayerSettings } from '../../stores/playerSettings';
+import { usePlaybackHistory } from '../../stores/playbackHistory';
 import { useTranslation } from 'react-i18next';
 import PlayerControls from './PlayerControls';
 import PlayerInfo from './PlayerInfo';
@@ -37,9 +38,15 @@ export default function PlayerLayout({
     const playlist = usePlaylistStore();
     const playerSettings = usePlayerSettings();
     const autoPlayVideo = playerSettings.autoPlayVideo;
+    const theaterMode = playerSettings.theaterMode;
+
+    // 记录访问历史（用于首页「继续观看」与命令面板最近浏览）
+    useEffect(() => {
+        usePlaybackHistory.getState().recordVisit(media);
+    }, [media]);
 
     return (
-        <div className="player-page">
+        <div className={`player-page${theaterMode ? ' theater-mode' : ''}`}>
             <div className={mediaWrapperClass} style={mediaWrapperStyle}>
                 {children}
             </div>

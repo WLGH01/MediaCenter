@@ -35,6 +35,11 @@ export const notify = {
         toast.success(message, { duration: TOAST_DURATION, ...opts });
     },
 
+    /** 信息提示 */
+    info(message: string, opts?: ToastOptions): void {
+        toast.info(message, { duration: TOAST_DURATION, ...opts });
+    },
+
     /**
      * 错误提示
      * - 会话过期（isAuthExpired）已由 auth store 全局提示，这里静默

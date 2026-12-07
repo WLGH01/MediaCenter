@@ -2,6 +2,7 @@ import { Suspense, useCallback, useEffect, useRef } from 'react';
 import { Outlet, ScrollRestoration, useLocation, useNavigationType } from 'react-router-dom';
 import { Toaster, toast, useSonner } from 'sonner';
 import Navbar from './components/layout/Navbar';
+import CommandPalette from './components/layout/CommandPalette';
 import ConfirmDialog from './components/feedback/ConfirmDialog';
 import LoadingState from './components/feedback/LoadingState';
 import ThemeToggle from './components/theme/ThemeToggle';
@@ -83,6 +84,7 @@ export default function App() {
             {/* 懒加载内容高度不足时的 POP 恢复补丁 */}
             <ScrollRestoreRetry />
             <Navbar />
+            <CommandPalette />
             <ConfirmDialog />
             <ThemeToggle />
             <div onClick={handleToastClick}>

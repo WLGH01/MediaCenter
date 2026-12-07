@@ -1,31 +1,36 @@
-import { useEffect, useRef } from 'react';
-import { Api } from '../../api';
+import { useEffect, useRef, useState } from 'react';
+import { Api, resolveApiUrl } from '../../api';
 import type { Media } from '../../types';
 import { usePlaylistStore } from '../../stores/playlist';
 import { usePlayerSettings } from '../../stores/playerSettings';
+import { usePlaybackHistory } from '../../stores/playbackHistory';
 import { useStreamToken } from '../../hooks/useStreamToken';
-import { resolveApiUrl } from '../../api';
 import PlayerLayout from './PlayerLayout';
+import { MusicIcon } from '../base/Icons';
 
 interface Props {
     media: Media;
 }
 
+const AUDIO_RATES = [0.75, 1, 1.25, 1.5, 2];
+
 export default function AudioPlayer({ media }: Props) {
-    const playlist = usePlaylistStore();
     const audioRef = useRef<HTMLAudioElement>(null);
-    const { streamUrl, refresh } = useStreamToken(media.id, media.streamUrl);
+    const { streamUrl } = useStreamToken(media.id, media.streamUrl);
     const savedVolume = usePlayerSettings((s) => s.volume);
     const savedMuted = usePlayerSettings((s) => s.muted);
+    const savedRate = usePlayerSettings((s) => s.playbackRate);
+    const [playing, setPlaying] = useState(false);
 
-    // 应用持久化音量+静音 + 监听用户调整写回 store（与 VideoPlayer 的同步一致）
+    // 应用持久化音量+静音+倍速 + 监听用户调整写回 store
     useEffect(() => {
         const audio = audioRef.current;
         if (!audio) return;
         audio.volume = savedVolume;
         audio.muted = savedMuted;
+        audio.playbackRate = savedRate;
+
         const onVolumeChange = () => {
-            // 原生 audio 的 muted 变化也触发 volumechange 事件，一并同步
             const vol = audio.volume ?? 1;
             if (vol !== usePlayerSettings.getState().volume) {
                 usePlayerSettings.getState().setVolume(vol);
@@ -35,11 +40,22 @@ export default function AudioPlayer({ media }: Props) {
                 usePlayerSettings.getState().setMuted(muted);
             }
         };
+        const onPlay = () => setPlaying(true);
+        const onPause = () => {
+            setPlaying(false);
+            usePlaybackHistory.getState().saveProgress(media, audio.currentTime, audio.duration);
+        };
         audio.addEventListener('volumechange', onVolumeChange);
-        return () => audio.removeEventListener('volumechange', onVolumeChange);
-    }, [savedVolume, savedMuted]);
+        audio.addEventListener('play', onPlay);
+        audio.addEventListener('pause', onPause);
+        return () => {
+            audio.removeEventListener('volumechange', onVolumeChange);
+            audio.removeEventListener('play', onPlay);
+            audio.removeEventListener('pause', onPause);
+        };
+    }, [savedVolume, savedMuted, savedRate, media]);
 
-    // 键盘快捷键：无 Ctrl 时控制播放器（音量/快进快退/播放暂停），与 VideoPlayer 一致
+    // 键盘快捷键：无 Ctrl 时控制播放器（音量/快进快退/播放暂停）
     useEffect(() => {
         const audio = audioRef.current;
         if (!audio) return;
@@ -86,16 +102,30 @@ export default function AudioPlayer({ media }: Props) {
         const audio = audioRef.current;
         if (!audio) return;
         let seekRefreshed = false;
+        let lastSavedAt = 0;
+
+        const onLoadedMeta = () => {
+            const resume = usePlaybackHistory.getState().getResumeTime(media.id);
+            if (resume > 0 && (!audio.duration || resume < audio.duration - 5)) {
+                audio.currentTime = resume;
+            }
+        };
+        const onTimeUpdate = () => {
+            const now = Date.now();
+            if (now - lastSavedAt < 3000) return;
+            lastSavedAt = now;
+            usePlaybackHistory.getState().saveProgress(media, audio.currentTime, audio.duration);
+        };
         const onEnded = () => {
+            setPlaying(false);
+            usePlaybackHistory.getState().saveProgress(media, audio.duration || 0, audio.duration);
             const nextIdx = usePlaylistStore.getState().getNextIndex();
             if (nextIdx >= 0) {
                 const item = usePlaylistStore.getState().queue[nextIdx];
                 if (item && item.id === media.id) {
-                    // 单曲循环（repeatOne）：直接重播，无需重新串流
                     audio.currentTime = 0;
                     audio.play();
                 } else if (item) {
-                    // 切换到下一项，PlayerPage 会监听 currentIndex 变化自动加载
                     usePlaylistStore.setState({ currentIndex: nextIdx });
                 }
             }
@@ -112,6 +142,7 @@ export default function AudioPlayer({ media }: Props) {
                     'loadedmetadata',
                     () => {
                         audio.currentTime = ct;
+                        audio.playbackRate = usePlayerSettings.getState().playbackRate;
                         if (!wasPaused) audio.play();
                     },
                     { once: true }
@@ -123,22 +154,67 @@ export default function AudioPlayer({ media }: Props) {
         const onSeeked = () => {
             seekRefreshed = false;
         };
+
+        audio.addEventListener('loadedmetadata', onLoadedMeta, { once: true });
+        if (audio.readyState >= 1) onLoadedMeta();
+        audio.addEventListener('timeupdate', onTimeUpdate);
         audio.addEventListener('ended', onEnded);
         audio.addEventListener('seeking', onSeeking);
         audio.addEventListener('seeked', onSeeked);
         return () => {
+            usePlaybackHistory.getState().saveProgress(media, audio.currentTime || 0, audio.duration);
+            audio.removeEventListener('timeupdate', onTimeUpdate);
             audio.removeEventListener('ended', onEnded);
             audio.removeEventListener('seeking', onSeeking);
             audio.removeEventListener('seeked', onSeeked);
         };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [media.id, media.mimeType]);
+
+    const changeRate = (rate: number) => {
+        usePlayerSettings.getState().setPlaybackRate(rate);
+        if (audioRef.current) audioRef.current.playbackRate = rate;
+    };
 
     return (
         <PlayerLayout media={media} mediaWrapperClass="audio-card">
-            <div className="thumb-icon">🎵</div>
-            <audio ref={audioRef} controls autoPlay preload="auto" className="audio-player">
-                <source src={streamUrl} type={media.mimeType} />
-            </audio>
+            <div className="audio-stage">
+                <div className={`audio-disc-wrap${playing ? ' playing' : ''}`}>
+                    <div className="audio-disc-glow" aria-hidden="true" />
+                    <div className="audio-disc">
+                        <div className="audio-disc-center">
+                            <MusicIcon size={22} />
+                        </div>
+                    </div>
+                </div>
+
+                <div className={`audio-bars${playing ? ' playing' : ''}`} aria-hidden="true">
+                    {Array.from({ length: 14 }, (_, idx) => (
+                        <span
+                            key={idx}
+                            className="audio-bar"
+                            style={{ animationDelay: `${(idx % 5) * 0.14}s` }}
+                        />
+                    ))}
+                </div>
+
+                <audio ref={audioRef} controls autoPlay preload="auto" className="audio-player">
+                    <source src={streamUrl} type={media.mimeType} />
+                </audio>
+
+                <div className="audio-speed-row">
+                    {AUDIO_RATES.map((rate) => (
+                        <button
+                            key={rate}
+                            type="button"
+                            className={`btn btn-sm ${savedRate === rate ? 'btn-primary' : 'btn-secondary'}`}
+                            onClick={() => changeRate(rate)}
+                        >
+                            {rate}x
+                        </button>
+                    ))}
+                </div>
+            </div>
         </PlayerLayout>
     );
 }

@@ -21,7 +21,7 @@ export default function PlayerControls({ media, countdown = 0 }: Props) {
     const navigate = useNavigate();
     const playlist = usePlaylistStore();
     const playerSettings = usePlayerSettings();
-    const { queue } = playlist;
+    const { queue, currentIndex } = playlist;
     const total = queue.length;
     const [showDuration, setShowDuration] = useState(false);
     const [durationInput, setDurationInput] = useState('');
@@ -29,7 +29,6 @@ export default function PlayerControls({ media, countdown = 0 }: Props) {
     const goPrev = () => {
         const state = usePlaylistStore.getState();
         if (state.queue.length <= 1) return;
-        // 随机模式按打乱序列取真正的上一项；手动环形；顺序线性（repeatAll 首项回绕）
         const prevIdx = state.getPrevIndex();
         if (prevIdx >= 0) {
             usePlaylistStore.setState({ currentIndex: prevIdx });
@@ -39,14 +38,13 @@ export default function PlayerControls({ media, countdown = 0 }: Props) {
     const goNext = () => {
         const state = usePlaylistStore.getState();
         if (state.queue.length <= 1) return;
-        // 手动环形 / 单曲循环取序列下一项不重复自身 / 其余按播放模式推进
         const nextIdx = state.getManualNext();
         if (nextIdx >= 0) {
             usePlaylistStore.setState({ currentIndex: nextIdx });
         }
     };
 
-    // 循环控制：不循环 → 单曲循环 → 列表循环（独立于播放列表推进方式）
+    // 循环控制：不循环 → 单曲循环 → 列表循环
     const cycleLoop = () => {
         const { loopMode } = usePlaylistStore.getState();
         const modes: LoopMode[] = ['off', 'repeatOne', 'repeatAll'];
@@ -54,7 +52,7 @@ export default function PlayerControls({ media, countdown = 0 }: Props) {
         playlist.setLoopMode(next);
     };
 
-    // 播放列表推进：顺序 → 随机 → 手动（独立于循环控制）
+    // 播放列表推进：顺序 → 随机 → 手动
     const cycleOrder = () => {
         const { playOrder } = usePlaylistStore.getState();
         const orders: PlayOrder[] = ['sequential', 'shuffle', 'manual'];
@@ -78,12 +76,9 @@ export default function PlayerControls({ media, countdown = 0 }: Props) {
         setShowDuration(false);
     };
 
-    // 实时计算 hasNext/hasPrev，绕过 Zustand getter 固化问题
     const state = usePlaylistStore.getState();
-    const settings = usePlayerSettings.getState();
     const loopMode = state.loopMode;
     const playOrder = state.playOrder;
-    // 用 store 纯查询 getter（getNextIndex/getManualNext 含重洗副作用，不能在渲染期调用）
     const hasPrev = state.hasPrev;
     const hasNext = state.hasNext;
 
@@ -114,7 +109,6 @@ export default function PlayerControls({ media, countdown = 0 }: Props) {
                             success: t('view.deleteSuccess'),
                             onSuccess: () => {
                                 const removed = usePlaylistStore.getState().removeById(media.id);
-                                // removeById 已自动将 currentIndex 更新到下一项，无需再 goNext
                                 if (removed === null) {
                                     navigate('/');
                                 }
@@ -126,7 +120,8 @@ export default function PlayerControls({ media, countdown = 0 }: Props) {
         };
         window.addEventListener('keydown', handler);
         return () => window.removeEventListener('keydown', handler);
-    }, []);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [media.id]);
 
     return (
         <>
@@ -135,6 +130,9 @@ export default function PlayerControls({ media, countdown = 0 }: Props) {
                     <button className="btn btn-secondary btn-sm" disabled={!hasPrev} onClick={goPrev}>
                         ⏮ {t('view.prev')}
                     </button>
+                    {total > 1 && currentIndex >= 0 && (
+                        <span className="player-controls-position">{currentIndex + 1} / {total}</span>
+                    )}
                     <button className="btn btn-secondary btn-sm" disabled={!hasNext} onClick={goNext}>
                         {t('view.next')} ⏭
                     </button>

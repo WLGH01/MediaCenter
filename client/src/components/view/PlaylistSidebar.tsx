@@ -5,6 +5,7 @@ import type { Media } from '../../types';
 import { getMediaIcon, formatDuration } from '../../utils';
 import { usePlaylistStore } from '../../stores/playlist';
 import { LIST_ITEM_HEIGHT as ITEM_HEIGHT, VIRTUAL_SCROLL_OVERSCAN as OVERSCAN, SCROLLBAR_WIDTH, WHEEL_STEP } from '../../config';
+import { CloseIcon } from '../base/Icons';
 
 interface Props {
     media: Media;
@@ -17,7 +18,16 @@ export default function PlaylistSidebar({ media }: Props) {
     const queue = usePlaylistStore((s) => s.queue);
     const currentIndex = usePlaylistStore((s) => s.currentIndex);
     const clear = usePlaylistStore((s) => s.clear);
-    const total = queue.length;
+    const removeById = usePlaylistStore((s) => s.removeById);
+    const [filterText, setFilterText] = useState('');
+
+    const filteredQueue = useMemo(() => {
+        const q = filterText.trim().toLowerCase();
+        if (!q) return queue;
+        return queue.filter((m) => m.title.toLowerCase().includes(q));
+    }, [queue, filterText]);
+
+    const total = filteredQueue.length;
 
     const listRef = useRef<HTMLDivElement>(null);
     const trackRef = useRef<HTMLDivElement>(null);
@@ -27,18 +37,22 @@ export default function PlaylistSidebar({ media }: Props) {
     const maxStartIdx = Math.max(0, total - visibleCount);
     const [startIdx, setStartIdx] = useState(0);
 
+    useEffect(() => {
+        if (startIdx > maxStartIdx) setStartIdx(maxStartIdx);
+    }, [maxStartIdx, startIdx]);
+
     const visibleItems = useMemo(() => {
         if (total === 0) return [] as Media[];
         const begin = Math.max(0, startIdx - OVERSCAN);
         const end = Math.min(total, startIdx + visibleCount + OVERSCAN);
-        return queue.slice(begin, end);
-    }, [queue, startIdx, visibleCount, total]);
+        return filteredQueue.slice(begin, end);
+    }, [filteredQueue, startIdx, visibleCount, total]);
 
     const windowBeginIdx = Math.max(0, startIdx - OVERSCAN);
     const overscanOffset = (startIdx - windowBeginIdx) * ITEM_HEIGHT;
 
     const thumbRatio = total > 0 ? Math.max(0.005, visibleCount / total) : 1;
-    const thumbPct = total > 1 ? (startIdx / maxStartIdx) * (1 - thumbRatio) * 100 : 0;
+    const thumbPct = total > 1 && maxStartIdx > 0 ? (startIdx / maxStartIdx) * (1 - thumbRatio) * 100 : 0;
 
     // 首次有高度时定位到当前项
     const positionedRef = useRef(false);
@@ -49,9 +63,9 @@ export default function PlaylistSidebar({ media }: Props) {
         setStartIdx(newStart);
     }, [listHeight, currentIndex, maxStartIdx, visibleCount, total]);
 
-    // 后续 currentIndex 变化时定位（不依赖 scrollToInclude，避免闭环）
+    // 后续 currentIndex 变化时定位
     useEffect(() => {
-        if (!positionedRef.current) return;
+        if (!positionedRef.current || filterText.trim()) return;
         if (total === 0 || visibleCount <= 0) return;
         const halfView = Math.floor(visibleCount / 3);
         if (currentIndex < startIdx + halfView || currentIndex > startIdx + visibleCount - halfView) {
@@ -140,7 +154,6 @@ export default function PlaylistSidebar({ media }: Props) {
         endDrag();
     }, [endDrag]);
 
-    // 用原生 addEventListener 绑定 wheel & touch drag
     const startIdxRef = useRef(startIdx);
     startIdxRef.current = startIdx;
 
@@ -201,23 +214,32 @@ export default function PlaylistSidebar({ media }: Props) {
         return null;
     }, []);
 
-    if (total === 0) return null;
+    if (queue.length === 0) return null;
 
     return (
         <div className="player-sidebar">
             <div className="card sidebar-card">
                 <div className="sidebar-title">
-                    <span>{t('view.playlist')} <span className="sidebar-count">({total.toLocaleString()})</span></span>
+                    <span>{t('view.playlist')} <span className="sidebar-count">({queue.length.toLocaleString()})</span></span>
                     <button className="btn btn-secondary btn-sm" onClick={clearPlaylist}>
                         {t('view.clearList')}
                     </button>
                 </div>
 
+                {queue.length > 5 && (
+                    <input
+                        className="form-input sidebar-search"
+                        placeholder={t('view.filterPlaylist')}
+                        value={filterText}
+                        onChange={(e) => {
+                            setFilterText(e.target.value);
+                            setStartIdx(0);
+                        }}
+                    />
+                )}
+
                 <div className="sidebar-body">
-                    <div
-                        ref={listRef}
-                        className="sidebar-list-wrapper"
-                    >
+                    <div ref={listRef} className="sidebar-list-wrapper">
                         <div style={{ position: 'absolute', top: -overscanOffset, left: 0, right: 0 }}>
                             {visibleItems.map((item) => {
                                 const active = item.id === media.id;
@@ -230,8 +252,20 @@ export default function PlaylistSidebar({ media }: Props) {
                                         style={{ height: ITEM_HEIGHT }}
                                     >
                                         <span className="playlist-icon">{getMediaIcon(item.mimeType)}</span>
-                                        <span className="playlist-title">{item.title}</span>
+                                        <span className="playlist-title" title={item.title}>{item.title}</span>
                                         {dur && <span className="playlist-duration">{dur}</span>}
+                                        <button
+                                            type="button"
+                                            className="playlist-remove-btn"
+                                            title={t('view.removeFromQueue')}
+                                            aria-label={t('view.removeFromQueue')}
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                removeById(item.id);
+                                            }}
+                                        >
+                                            <CloseIcon size={13} />
+                                        </button>
                                     </div>
                                 );
                             })}

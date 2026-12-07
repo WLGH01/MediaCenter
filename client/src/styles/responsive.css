@@ -45,6 +45,102 @@
         height: 30px;
     }
 
+    .nav-search-trigger {
+        padding: 6px 10px;
+        font-size: 12px;
+    }
+
+    .nav-search-label,
+    .nav-search-kbd {
+        display: none;
+    }
+
+    .dashboard-hero {
+        padding: 18px 16px;
+    }
+
+    .dashboard-hero-title {
+        font-size: 22px;
+    }
+
+    .media-card.media-card-list {
+        flex-direction: column;
+        align-items: stretch;
+        padding: 0;
+        gap: 0;
+    }
+
+    .media-card.media-card-list .media-card-thumb {
+        width: 100%;
+        border-radius: 0;
+    }
+
+    .media-card.media-card-list .media-card-body {
+        padding: 10px;
+    }
+
+    .media-card-quick-actions {
+        opacity: 1;
+    }
+
+    .playlist-remove-btn {
+        opacity: 1;
+    }
+
+    .type-pills {
+        width: 100%;
+        justify-content: space-between;
+    }
+
+    .type-pill {
+        flex: 1;
+        text-align: center;
+        padding: 8px 6px;
+        font-size: 12px;
+    }
+
+    .library-filter-card {
+        padding: 14px;
+    }
+
+    .library-search-row {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .search-input-wrap {
+        width: 100%;
+        flex: none;
+    }
+
+    .filter-expr-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .library-toolbar {
+        padding: 10px 12px;
+    }
+
+    .library-toolbar-left,
+    .library-toolbar-right {
+        width: 100%;
+        justify-content: space-between;
+    }
+
+    .batch-action-bar {
+        bottom: 10px;
+        padding: 10px 12px;
+    }
+
+    .batch-action-buttons {
+        width: 100%;
+    }
+
+    .batch-action-buttons .btn {
+        flex: 1;
+        justify-content: center;
+    }
+
     /* 显示汉堡按钮，隐藏桌面导航 */
     .navbar-toggle {
         display: flex;
