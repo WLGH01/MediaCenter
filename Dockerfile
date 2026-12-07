@@ -28,19 +28,21 @@ COPY client/ ./
 RUN npm run build
 
 # ============================================================
-# Stage 3: Production Runtime (All-in-One: Node + PostgreSQL)
+# Stage 3: Production Runtime (All-in-One: Node + PostgreSQL 18)
 # ============================================================
-FROM node:24-alpine AS runner
+# 锁定 alpine3.23，固定内置 PostgreSQL 为 18.x，避免基础镜像滚动升级导致跨大版本不兼容已有 PGDATA
+FROM node:24-alpine3.23 AS runner
 
 WORKDIR /app
 
 # 安装运行时依赖：
 # - ffmpeg (提取媒体元数据)
-# - postgresql (本地数据库引擎)
+# - postgresql (本地数据库引擎，alpine3.23 对应 18.x)
 # - postgresql-contrib (提供 pg_trgm 扩展)
 # - postgresql-pgvector (提供 vector 扩展)
 # - su-exec (轻量级 gosu 替代品，用于在 entrypoint 中安全降权运行 postgres 和 mediacenter)
 RUN apk add --no-cache ffmpeg postgresql postgresql-contrib postgresql-pgvector su-exec \
+    && pg_ctl --version | grep -q " 18\." \
     && addgroup -S -g 10001 mediacenter \
     && adduser -S -D -H -u 10001 -G mediacenter mediacenter
 

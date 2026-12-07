@@ -25,6 +25,23 @@ if [ ! -s "$PGDATA/PG_VERSION" ]; then
   echo "listen_addresses = '*'" >> "$PGDATA/postgresql.conf"
 fi
 
+# 如果存在残留的 postmaster.pid（上次异常退出遗留），在启动前清理
+if [ -f "$PGDATA/postmaster.pid" ]; then
+  echo "[PostgreSQL] 清理残留锁文件 postmaster.pid..."
+  rm -f "$PGDATA/postmaster.pid"
+fi
+
+# 检查数据目录主版本与镜像内 PostgreSQL 主版本是否一致
+if [ -s "$PGDATA/PG_VERSION" ]; then
+  DATA_PG_VER=$(tr -d '[:space:]' < "$PGDATA/PG_VERSION")
+  BIN_PG_VER=$(pg_ctl --version | sed -n 's/.* \([0-9][0-9]*\)\..*/\1/p')
+  if [ -n "$DATA_PG_VER" ] && [ -n "$BIN_PG_VER" ] && [ "$DATA_PG_VER" != "$BIN_PG_VER" ]; then
+    echo "[PostgreSQL] 错误: 数据目录版本为 PostgreSQL $DATA_PG_VER，但当前容器内置版本为 PostgreSQL $BIN_PG_VER。" >&2
+    echo "[PostgreSQL] 请勿直接跨大版本启动，请使用对应 PG $DATA_PG_VER 的镜像或先备份迁移数据。" >&2
+    exit 1
+  fi
+fi
+
 # 启动 PostgreSQL 后台运行
 echo "[PostgreSQL] 启动数据库服务..."
 chown -R postgres:postgres "$PGDATA"
