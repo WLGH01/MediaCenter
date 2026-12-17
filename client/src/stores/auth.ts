@@ -50,7 +50,7 @@ export const useAuthStore = create<AuthState>((set) => ({
 
     logout: () => {
         // 通知服务端撤销该用户全部 refresh token（尽力而为，失败不影响本地登出）
-        Api.logout().catch(() => { });
+        Api.logout().catch(() => {});
         localStorage.removeItem(STORAGE_KEY);
         localStorage.removeItem(AUTH_REFRESH_STORAGE_KEY);
         // 清空播放列表（登出后播放列表不再有效）
@@ -75,7 +75,12 @@ if (token) {
                 ready: true
             });
         })
-        .catch(() => {
+        .catch((error) => {
+            if (error?.status !== 401 && error?.status !== 403) {
+                useAuthStore.setState({ ready: true, isLoggedIn: false });
+                if (!navigator.onLine) window.addEventListener('online', () => location.reload(), { once: true });
+                return;
+            }
             localStorage.removeItem(STORAGE_KEY);
             localStorage.removeItem(AUTH_REFRESH_STORAGE_KEY);
             // 初始化失败也清理查询缓存，避免残留上一会话数据

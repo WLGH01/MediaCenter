@@ -18,6 +18,7 @@ uploads/
 # === 构建输出 ===
 dist
 public/
+!client/public/
 local-preview.png
 
 scripts

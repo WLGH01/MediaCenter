@@ -1,6 +1,6 @@
 import type { Request, Response } from 'express';
 import { existsSync } from 'fs';
-import { scanDirectory } from '../utils/scanner';
+import { legacyScan } from '../jobs';
 import { isString } from '../utils/env';
 
 /**
@@ -21,10 +21,7 @@ export async function scanMediaFiles(req: Request, res: Response): Promise<void>
             return;
         }
 
-        const result = await scanDirectory(scanPath, {
-            uploaderId: req.user!.id!,
-            actorId: req.user?.id
-        });
+        const result = await legacyScan(req.user!.id!, scanPath);
 
         res.json({
             message: 'admin.scanComplete',

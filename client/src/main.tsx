@@ -6,7 +6,17 @@ import PWAProvider from './components/layout/PWAProvider';
 import { queryClient } from './queryClient';
 import { requestPersistentStorage } from './utils/storage';
 import 'video.js/dist/video-js.css';
-import './stores/auth'; // 初始化 auth
+import { useAuthStore } from './stores/auth';
+import { switchHistory } from './stores/playbackHistory';
+import { usePlaylistStore } from './stores/playlist';
+useAuthStore.subscribe((s, prev) => {
+    if (s.user?.id !== prev.user?.id) {
+        switchHistory(s.user?.id);
+        queryClient.clear();
+        if (prev.user) usePlaylistStore.getState().clear();
+    }
+});
+switchHistory(useAuthStore.getState().user?.id); // 初始化 auth
 import './stores/theme'; // 初始化主题（data-theme + 本地缓存）
 import './i18n'; // 初始化国际化
 

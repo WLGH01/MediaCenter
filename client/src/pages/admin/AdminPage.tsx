@@ -1,3 +1,6 @@
+import { useCopy } from '../../cinema';
+import { useQuery } from '@tanstack/react-query';
+import { Puzzle } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -8,8 +11,17 @@ import AdminGuard from '../../components/auth/AdminGuard';
 import { showConfirm } from '../../components/feedback/ConfirmDialog';
 
 export default function AdminPage() {
+    const c = useCopy();
+    const admin = useAuthStore((s) => s.isAdmin);
+    const stats = useQuery({ queryKey: ['admin', 'stats'], queryFn: Api.getStats, enabled: admin }).data;
     const navigate = useNavigate();
     const { t } = useTranslation();
+    const [job, setJob] = useState<{ id: string; status: string; progress: number }>();
+    useEffect(() => {
+        const onJob = (e: Event) => setJob((e as CustomEvent).detail);
+        window.addEventListener('mc-job', onJob);
+        return () => window.removeEventListener('mc-job', onJob);
+    }, []);
     const [scanning, setScanning] = useState(false);
     const [scanPath, setScanPath] = useState('./uploads');
     const [resetting, setResetting] = useState(false);
@@ -34,11 +46,13 @@ export default function AdminPage() {
     });
 
     const toggleExperimental = () => {
-        setExperimentalEnabled(prev => {
+        setExperimentalEnabled((prev) => {
             const next = !prev;
             try {
                 localStorage.setItem('mc-experimental', next ? '1' : '0');
-            } catch { /* ignore */ }
+            } catch {
+                /* ignore */
+            }
             return next;
         });
     };
@@ -84,7 +98,7 @@ export default function AdminPage() {
                     success: (data: any) => `批量删除成功，共清理了 ${data.count} 个媒体物理文件及数据库记录`,
                     onSuccess: () => {
                         // 移除已删除的项
-                        setBatchMediaList(prev => prev.filter(m => !selectedIds.has(m.id)));
+                        setBatchMediaList((prev) => prev.filter((m) => !selectedIds.has(m.id)));
                         setSelectedIds(new Set());
                     }
                 });
@@ -97,7 +111,7 @@ export default function AdminPage() {
         if (selectedIds.size === batchMediaList.length) {
             setSelectedIds(new Set());
         } else {
-            setSelectedIds(new Set(batchMediaList.map(m => m.id)));
+            setSelectedIds(new Set(batchMediaList.map((m) => m.id)));
         }
     };
 
@@ -190,7 +204,9 @@ export default function AdminPage() {
     };
 
     // 进入页面时加载一次
-    useEffect(() => { loadApiTokens(); }, []);
+    useEffect(() => {
+        loadApiTokens();
+    }, []);
 
     const handleGenerateToken = async () => {
         const name = newTokenName.trim();
@@ -272,6 +288,28 @@ export default function AdminPage() {
                     <h1>{t('admin.title')}</h1>
                 </div>
 
+                {stats && (
+                    <div className="tools overview">
+                        <strong>
+                            {stats.media.video} {c('部视频', 'videos')}
+                        </strong>
+                        <span>
+                            {stats.authors || 0} {c('位作者', 'creators')}
+                        </span>
+                        <span>
+                            {stats.tags || 0} {c('个标签', 'tags')}
+                        </span>
+                    </div>
+                )}
+                {job && (
+                    <div className="job">
+                        <span>
+                            {c('任务进度', 'Job progress')} · {job.status}
+                        </span>
+                        <progress value={job.progress} max={100} />
+                        <small>{job.progress}%</small>
+                    </div>
+                )}
                 {/* 管理导航卡片 */}
                 <div className="grid grid-3 section-card">
                     <Link
@@ -370,40 +408,33 @@ export default function AdminPage() {
 
                     {/* 生成新令牌 */}
                     <div className="admin-inline-form mb-16">
-                        <input
-                            className="form-input flex-1"
-                            value={newTokenName}
-                            onChange={(e) => setNewTokenName(e.target.value)}
-                            placeholder="令牌名称（必填），如：n8n 推送"
-                        />
+                        <input className="form-input flex-1" value={newTokenName} onChange={(e) => setNewTokenName(e.target.value)} placeholder="令牌名称（必填），如：n8n 推送" />
                         <button className="btn btn-primary" onClick={handleGenerateToken} disabled={generatingToken}>
                             {generatingToken ? '生成中...' : '生成令牌'}
                         </button>
                     </div>
-                    <input
-                        className="form-input mb-16"
-                        style={{ width: '100%' }}
-                        value={newTokenDesc}
-                        onChange={(e) => setNewTokenDesc(e.target.value)}
-                        placeholder="备注说明（可选）"
-                    />
+                    <input className="form-input mb-16" style={{ width: '100%' }} value={newTokenDesc} onChange={(e) => setNewTokenDesc(e.target.value)} placeholder="备注说明（可选）" />
 
                     {/* 新生成的令牌（仅显示一次） */}
                     {freshToken && (
-                        <div style={{
-                            marginBottom: '16px',
-                            padding: '12px',
-                            border: '1px solid var(--success)',
-                            borderRadius: '4px',
-                            background: 'var(--bg-secondary)'
-                        }}>
-                            <div style={{ fontWeight: '600', marginBottom: '6px', color: 'var(--success)' }}>
-                                ⚠️ 令牌已生成，请立即复制保存（关闭后不再显示）：
-                            </div>
+                        <div
+                            style={{
+                                marginBottom: '16px',
+                                padding: '12px',
+                                border: '1px solid var(--success)',
+                                borderRadius: '4px',
+                                background: 'var(--bg-secondary)'
+                            }}
+                        >
+                            <div style={{ fontWeight: '600', marginBottom: '6px', color: 'var(--success)' }}>⚠️ 令牌已生成，请立即复制保存（关闭后不再显示）：</div>
                             <code style={{ wordBreak: 'break-all', userSelect: 'all' }}>{freshToken}</code>
                             <div style={{ marginTop: '8px' }}>
-                                <button className="btn btn-primary" onClick={() => copyToken(freshToken)}>复制令牌</button>
-                                <button className="btn" style={{ marginLeft: '8px' }} onClick={() => setFreshToken(null)}>关闭</button>
+                                <button className="btn btn-primary" onClick={() => copyToken(freshToken)}>
+                                    复制令牌
+                                </button>
+                                <button className="btn" style={{ marginLeft: '8px' }} onClick={() => setFreshToken(null)}>
+                                    关闭
+                                </button>
                             </div>
                         </div>
                     )}
@@ -414,20 +445,25 @@ export default function AdminPage() {
                     ) : apiTokens.length === 0 ? (
                         <p className="muted">暂无 API 令牌，在上方输入名称生成一个。</p>
                     ) : (
-                        <div style={{
-                            border: '1px solid var(--border)',
-                            borderRadius: '4px',
-                            overflow: 'hidden'
-                        }}>
+                        <div
+                            style={{
+                                border: '1px solid var(--border)',
+                                borderRadius: '4px',
+                                overflow: 'hidden'
+                            }}
+                        >
                             {apiTokens.map((tk) => (
-                                <div key={tk.id} style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'space-between',
-                                    padding: '10px 12px',
-                                    borderBottom: '1px solid var(--border-light)',
-                                    background: 'var(--bg-secondary)'
-                                }}>
+                                <div
+                                    key={tk.id}
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        padding: '10px 12px',
+                                        borderBottom: '1px solid var(--border-light)',
+                                        background: 'var(--bg-secondary)'
+                                    }}
+                                >
                                     <div style={{ flex: 1, minWidth: 0 }}>
                                         <div style={{ fontWeight: '500' }}>{tk.name}</div>
                                         <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
@@ -435,83 +471,102 @@ export default function AdminPage() {
                                             {tk.lastUsedAt ? ` · 最近使用: ${new Date(tk.lastUsedAt).toLocaleString()}` : ' · 未使用'}
                                         </div>
                                     </div>
-                                    <button className="btn btn-danger" onClick={() => handleDeleteToken(tk.id, tk.name)}>删除</button>
+                                    <button className="btn btn-danger" onClick={() => handleDeleteToken(tk.id, tk.name)}>
+                                        删除
+                                    </button>
                                 </div>
                             ))}
                         </div>
                     )}
                 </div>
 
-                {/* 按路径前缀批量删除 */}
-                <div className="card section-card">
-                    <div className="card-header">
-                        <h2>按目录前缀批量删除/清理</h2>
-                    </div>
-                    <p className="text-secondary mb-16">
-                        输入目录路径前缀（如 <code>/media/test</code> 或 <code>/app/uploads</code>），检索已导入的文件并进行勾选，物理删除媒体及其磁盘文件。
-                    </p>
-                    <div className="admin-inline-form mb-16">
-                        <input
-                            className="form-input flex-1"
-                            value={batchDelPath}
-                            onChange={(e) => setBatchDelPath(e.target.value)}
-                            placeholder="输入要清理的容器内目录前缀，例如 /media"
-                            onKeyDown={(e) => e.key === 'Enter' && searchMediaByPath()}
-                        />
-                        <button className="btn btn-primary" onClick={searchMediaByPath} disabled={searchingBatch}>
-                            {searchingBatch ? '搜索中...' : '搜索匹配文件'}
-                        </button>
-                    </div>
-
-                    {batchMediaList.length > 0 && (
-                        <div style={{ marginTop: '16px' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                                <div>
-                                    已选择 {selectedIds.size} / {batchMediaList.length} 个媒体文件
-                                </div>
-                                <div className="flex-gap-8">
-                                    <button className="btn" onClick={toggleSelectAll}>
-                                        {selectedIds.size === batchMediaList.length ? '取消全选' : '全选'}
-                                    </button>
-                                    <button className="btn btn-danger" onClick={handleBatchDelete} disabled={batchDeleting || selectedIds.size === 0}>
-                                        {batchDeleting ? '删除中...' : '删除选中媒体'}
-                                    </button>
-                                </div>
-                            </div>
-                            
-                            <div style={{
-                                maxHeight: '300px',
-                                overflowY: 'auto',
-                                border: '1px solid var(--border)',
-                                borderRadius: '4px',
-                                padding: '12px',
-                                background: 'var(--bg-secondary)'
-                            }}>
-                                {batchMediaList.map(item => (
-                                    <label key={item.id} style={{
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        padding: '6px 0',
-                                        cursor: 'pointer',
-                                        borderBottom: '1px solid var(--border-light)'
-                                    }}>
-                                        <input
-                                            type="checkbox"
-                                            checked={selectedIds.has(item.id)}
-                                            onChange={() => toggleSelect(item.id)}
-                                            style={{ marginRight: '10px' }}
-                                        />
-                                        <div style={{ flex: 1 }}>
-                                            <div style={{ fontWeight: '500' }}>{item.title}</div>
-                                            <div style={{ fontSize: '12px', color: 'var(--text-secondary)', wordBreak: 'break-all' }}>{item.filePath}</div>
-                                        </div>
-                                    </label>
-                                ))}
-                            </div>
+                <section className="experiment">
+                    <h2>
+                        {c('实验性功能', 'Experimental features')}
+                        {experimentalEnabled && (
+                            <a
+                                title={c('获取 hanime-dl 下载插件', 'Get hanime-dl')}
+                                aria-label="hanime-dl"
+                                href="https://github.com/WLGH01/hanime-dl"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                            >
+                                <Puzzle size={18} />
+                            </a>
+                        )}
+                    </h2>
+                    <input aria-label={c('实验性功能', 'Experimental features')} role="switch" type="checkbox" checked={experimentalEnabled} onChange={toggleExperimental} />
+                </section>
+                {experimentalEnabled && (
+                    <div className="card section-card">
+                        <div className="card-header">
+                            <h2>按目录前缀批量删除/清理</h2>
                         </div>
-                    )}
-                </div>
+                        <p className="text-secondary mb-16">
+                            输入目录路径前缀（如 <code>/media/test</code> 或 <code>/app/uploads</code>），检索已导入的文件并进行勾选，物理删除媒体及其磁盘文件。
+                        </p>
+                        <div className="admin-inline-form mb-16">
+                            <input
+                                className="form-input flex-1"
+                                value={batchDelPath}
+                                onChange={(e) => setBatchDelPath(e.target.value)}
+                                placeholder="输入要清理的容器内目录前缀，例如 /media"
+                                onKeyDown={(e) => e.key === 'Enter' && searchMediaByPath()}
+                            />
+                            <button className="btn btn-primary" onClick={searchMediaByPath} disabled={searchingBatch}>
+                                {searchingBatch ? '搜索中...' : '搜索匹配文件'}
+                            </button>
+                        </div>
 
+                        {batchMediaList.length > 0 && (
+                            <div style={{ marginTop: '16px' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                                    <div>
+                                        已选择 {selectedIds.size} / {batchMediaList.length} 个媒体文件
+                                    </div>
+                                    <div className="flex-gap-8">
+                                        <button className="btn" onClick={toggleSelectAll}>
+                                            {selectedIds.size === batchMediaList.length ? '取消全选' : '全选'}
+                                        </button>
+                                        <button className="btn btn-danger" onClick={handleBatchDelete} disabled={batchDeleting || selectedIds.size === 0}>
+                                            {batchDeleting ? '删除中...' : '删除选中媒体'}
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div
+                                    style={{
+                                        maxHeight: '300px',
+                                        overflowY: 'auto',
+                                        border: '1px solid var(--border)',
+                                        borderRadius: '4px',
+                                        padding: '12px',
+                                        background: 'var(--bg-secondary)'
+                                    }}
+                                >
+                                    {batchMediaList.map((item) => (
+                                        <label
+                                            key={item.id}
+                                            style={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                padding: '6px 0',
+                                                cursor: 'pointer',
+                                                borderBottom: '1px solid var(--border-light)'
+                                            }}
+                                        >
+                                            <input type="checkbox" checked={selectedIds.has(item.id)} onChange={() => toggleSelect(item.id)} style={{ marginRight: '10px' }} />
+                                            <div style={{ flex: 1 }}>
+                                                <div style={{ fontWeight: '500' }}>{item.title}</div>
+                                                <div style={{ fontSize: '12px', color: 'var(--text-secondary)', wordBreak: 'break-all' }}>{item.filePath}</div>
+                                            </div>
+                                        </label>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                )}
                 {/* 危险操作 */}
                 <div className="card card-danger">
                     <div className="card-header">

@@ -1,3 +1,5 @@
+import { ArrowUp, ArrowDown } from 'lucide-react';
+import { usePrefs, useCopy } from '../cinema';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -44,14 +46,18 @@ export default function CollectionsPage() {
     const [editDesc, setEditDesc] = useState('');
     const [saving, setSaving] = useState(false);
 
+    const [order, setOrder] = useState<Media[]>([]);
     const [items, setItems] = useState<Media[]>([]);
     const [page, setPage] = useState(1);
     const [totalPages, setTotalPages] = useState(1);
     const [search, setSearch] = useState('');
+    const mixed = usePrefs((s) => s.mixed),
+        copy = useCopy();
+    const [kind, setKind] = useState('favorite');
     const [typeFilter, setTypeFilter] = useState('');
     const [authorFilter, setAuthorFilter] = useState('');
     const [tagFilter, setTagFilter] = useState('');
-    const [sortBy, setSortBy] = useState('createdAt');
+    const [sortBy, setSortBy] = useState('position');
     const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
     const [loadingMedia, setLoadingMedia] = useState(false);
 
@@ -72,7 +78,9 @@ export default function CollectionsPage() {
         }
     };
 
-    useEffect(() => { void loadCollections(); }, []);
+    useEffect(() => {
+        void loadCollections();
+    }, []);
 
     const selectCollection = (id: string) => {
         setActiveId(id);
@@ -90,7 +98,7 @@ export default function CollectionsPage() {
             page,
             limit: PAGE_SIZE,
             search: search || undefined,
-            type: typeFilter || undefined,
+            type: mixed ? typeFilter || undefined : 'video',
             authorId: authorFilter || undefined,
             tags: tagFilter || undefined,
             sortBy,
@@ -109,7 +117,7 @@ export default function CollectionsPage() {
         const timer = setTimeout(reloadActiveMedia, search || tagFilter ? 400 : 0);
         return () => clearTimeout(timer);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeId, page, search, typeFilter, authorFilter, tagFilter, sortBy, sortOrder]);
+    }, [activeId, page, search, mixed, typeFilter, authorFilter, tagFilter, sortBy, sortOrder]);
 
     const openCreate = () => {
         setEditing(null);
@@ -139,7 +147,7 @@ export default function CollectionsPage() {
                     success: t('collections.updated')
                 });
             } else {
-                const data = await notify.run(() => Api.createCollection({ name, description: editDesc.trim() }));
+                const data = await notify.run(() => Api.createCollection({ kind, name, description: editDesc.trim() }));
                 if (data) setActiveId(data.collection.id);
                 notify.success(t('collections.created'));
             }
@@ -193,7 +201,7 @@ export default function CollectionsPage() {
             Api.listCollectionMedia(activeId, {
                 limit: 0,
                 search: search || undefined,
-                type: typeFilter || undefined,
+                type: mixed ? typeFilter || undefined : 'video',
                 authorId: authorFilter || undefined,
                 tags: tagFilter || undefined,
                 sortBy,
@@ -205,7 +213,17 @@ export default function CollectionsPage() {
         navigate('/view/' + data.items[0].id);
     };
 
+    const move = (index: number, delta: number) => {
+        const next = order.slice();
+        next.splice(index + delta, 0, ...next.splice(index, 1));
+        setOrder(next);
+    };
     const changeSort = (field: string) => {
+        if (field === 'position') {
+            setSortBy(field);
+            setPage(1);
+            return;
+        }
         const defaultDir = field === 'title' ? 'asc' : 'desc';
         if (sortBy === field) {
             setSortOrder((o) => (o === 'asc' ? 'desc' : 'asc'));
@@ -228,7 +246,9 @@ export default function CollectionsPage() {
                     <p>{t('collections.subtitle')}</p>
                 </div>
                 <div className="flex-gap-8">
-                    <button className="btn btn-primary" onClick={openCreate}>+ {t('collections.newBtn')}</button>
+                    <button className="btn btn-primary" onClick={openCreate}>
+                        + {t('collections.newBtn')}
+                    </button>
                 </div>
             </div>
 
@@ -237,34 +257,35 @@ export default function CollectionsPage() {
                 {loadingCols ? (
                     <LoadingState />
                 ) : collections.length === 0 ? (
-                    <EmptyState
-                        title={t('collections.emptyTitle')}
-                        description={t('collections.emptyDesc')}
-                    />
+                    <EmptyState title={t('collections.emptyTitle')} description={t('collections.emptyDesc')} />
                 ) : (
                     <div className="collection-chip-grid">
                         {collections.map((c) => (
-                            <div
-                                key={c.id}
-                                className={`collection-chip${activeId === c.id ? ' active' : ''}`}
-                                onClick={() => selectCollection(c.id)}
-                            >
+                            <div key={c.id} className={`collection-chip${activeId === c.id ? ' active' : ''}`} onClick={() => selectCollection(c.id)}>
                                 <div className="collection-chip-info">
-                                    <div className="collection-chip-name" title={c.name}>{c.name}</div>
+                                    <div className="collection-chip-name" title={c.name}>
+                                        {c.name}
+                                    </div>
                                     <div className="collection-chip-count">{t('collections.mediaCount', { count: c.mediaCount })}</div>
                                 </div>
                                 <div className="collection-chip-actions">
                                     <button
                                         type="button"
                                         className="collection-chip-btn"
-                                        onClick={(e) => { e.stopPropagation(); openEdit(c); }}
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            openEdit(c);
+                                        }}
                                     >
                                         {t('common.edit')}
                                     </button>
                                     <button
                                         type="button"
                                         className="collection-chip-btn danger"
-                                        onClick={(e) => { e.stopPropagation(); handleDelete(c); }}
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleDelete(c);
+                                        }}
                                     >
                                         {t('common.delete')}
                                     </button>
@@ -280,16 +301,70 @@ export default function CollectionsPage() {
                 <div className="card section-card">
                     <div className="card-header flex-wrap">
                         <div>
-                            <h2>{activeCollection.name} ({activeCollection.mediaCount})</h2>
-                            {activeCollection.description && (
-                                <p className="text-secondary text-sm mt-8">{activeCollection.description}</p>
-                            )}
+                            <h2>
+                                {activeCollection.name} ({activeCollection.mediaCount})
+                            </h2>
+                            {activeCollection.description && <p className="text-secondary text-sm mt-8">{activeCollection.description}</p>}
                         </div>
                         {items.length > 0 && (
-                            <button className="btn btn-primary btn-sm" onClick={handlePlayAll}>
-                                <PlayIcon size={14} />
-                                {t('library.playAll')}
-                            </button>
+                            <>
+                                <button
+                                    className="btn btn-secondary btn-sm"
+                                    disabled={!activeCollection.mediaCount}
+                                    onClick={async () => {
+                                        if (!activeId) return;
+                                        const r = await notify.run(() => Api.listCollectionMedia(activeId, { limit: 0, sortBy: 'position' }));
+                                        if (r?.items?.length) setOrder(r.items);
+                                    }}
+                                >
+                                    {copy('调整顺序', 'Reorder')}
+                                </button>
+                                <Modal
+                                    open={order.length > 0}
+                                    title={copy('调整剧集顺序', 'Episode order')}
+                                    onClose={() => setOrder([])}
+                                    footer={
+                                        <button
+                                            className="btn btn-primary"
+                                            onClick={async () => {
+                                                if (
+                                                    activeId &&
+                                                    (await notify.run(() =>
+                                                        Api.reorder(
+                                                            activeId,
+                                                            order.map((x) => x.id)
+                                                        )
+                                                    ))
+                                                ) {
+                                                    setOrder([]);
+                                                    changeSort('position');
+                                                    reloadActiveMedia();
+                                                }
+                                            }}
+                                        >
+                                            {copy('保存', 'Save')}
+                                        </button>
+                                    }
+                                >
+                                    {order.map((m, i) => (
+                                        <div className="device" key={m.id}>
+                                            <span>
+                                                {i + 1}. {m.title}
+                                            </span>
+                                            <button disabled={!i} aria-label={copy('上移', 'Up')} onClick={() => move(i, -1)}>
+                                                <ArrowUp size={16} />
+                                            </button>
+                                            <button aria-label={copy('下移', 'Down')} disabled={i === order.length - 1} onClick={() => move(i, 1)}>
+                                                <ArrowDown size={16} />
+                                            </button>
+                                        </div>
+                                    ))}
+                                </Modal>
+                                <button className="btn btn-primary btn-sm" onClick={handlePlayAll}>
+                                    <PlayIcon size={14} />
+                                    {t('library.playAll')}
+                                </button>
+                            </>
                         )}
                     </div>
 
@@ -300,9 +375,12 @@ export default function CollectionsPage() {
                                 className="form-input"
                                 placeholder={t('collections.searchPlaceholder')}
                                 value={search}
-                                onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                                onChange={(e) => {
+                                    setSearch(e.target.value);
+                                    setPage(1);
+                                }}
                             />
-                            <div className="type-pills" role="tablist">
+                            <div style={{ display: mixed ? undefined : 'none' }} className="type-pills" role="tablist">
                                 {[
                                     { value: '', label: t('library.allTypes') },
                                     { value: 'video', label: t('library.video') },
@@ -315,7 +393,10 @@ export default function CollectionsPage() {
                                         role="tab"
                                         aria-selected={typeFilter === opt.value}
                                         className={`type-pill${typeFilter === opt.value ? ' active' : ''}`}
-                                        onClick={() => { setTypeFilter(opt.value); setPage(1); }}
+                                        onClick={() => {
+                                            setTypeFilter(opt.value);
+                                            setPage(1);
+                                        }}
                                     >
                                         {opt.label}
                                     </button>
@@ -325,13 +406,19 @@ export default function CollectionsPage() {
                                 className="form-input"
                                 placeholder={t('collections.authorPlaceholder')}
                                 value={authorFilter}
-                                onChange={(e) => { setAuthorFilter(e.target.value); setPage(1); }}
+                                onChange={(e) => {
+                                    setAuthorFilter(e.target.value);
+                                    setPage(1);
+                                }}
                             />
                             <input
                                 className="form-input"
                                 placeholder={t('collections.tagPlaceholder')}
                                 value={tagFilter}
-                                onChange={(e) => { setTagFilter(e.target.value); setPage(1); }}
+                                onChange={(e) => {
+                                    setTagFilter(e.target.value);
+                                    setPage(1);
+                                }}
                             />
                             {hasFilter && (
                                 <button
@@ -354,18 +441,14 @@ export default function CollectionsPage() {
                             <span className="sort-label">{t('library.sortLabel')}</span>
                             <div className="sort-group">
                                 {[
+                                    { key: 'position', label: copy('剧集顺序', 'Episode order') },
                                     { key: 'createdAt', label: t('collections.sortFavTime') },
                                     { key: 'mediaCreatedAt', label: t('collections.sortMediaTime') },
                                     { key: 'title', label: t('library.sortByTitle') }
                                 ].map((s) => (
-                                    <button
-                                        key={s.key}
-                                        type="button"
-                                        className={`btn btn-ghost ${sortBy === s.key ? 'active' : ''}`}
-                                        onClick={() => changeSort(s.key)}
-                                    >
+                                    <button key={s.key} type="button" className={`btn btn-ghost ${sortBy === s.key ? 'active' : ''}`} onClick={() => changeSort(s.key)}>
                                         {s.label}
-                                        {sortArrow(s.key)}
+                                        {s.key !== 'position' && sortArrow(s.key)}
                                     </button>
                                 ))}
                             </div>
@@ -383,6 +466,7 @@ export default function CollectionsPage() {
                                     <MediaCard
                                         key={item.id}
                                         media={item}
+                                        collectionId={activeId || undefined}
                                         onRemove={() => handleRemoveMedia(item.id)}
                                         removeTitle={t('collections.removeItem')}
                                     />
@@ -412,23 +496,18 @@ export default function CollectionsPage() {
             >
                 <div className="form-group">
                     <label>{t('collections.nameLabel')}</label>
-                    <input
-                        className="form-input"
-                        value={editName}
-                        onChange={(e) => setEditName(e.target.value)}
-                        placeholder={t('collections.namePlaceholder')}
-                        autoFocus
-                    />
+                    <input className="form-input" value={editName} onChange={(e) => setEditName(e.target.value)} placeholder={t('collections.namePlaceholder')} autoFocus />
+                    {!editing && (
+                        <select className="form-input" value={kind} onChange={(e) => setKind(e.target.value)}>
+                            <option value="favorite">{copy('收藏夹', 'Favorites')}</option>
+                            <option value="series">{copy('系列', 'Series')}</option>
+                            <option value="playlist">{copy('播放列表', 'Playlist')}</option>
+                        </select>
+                    )}
                 </div>
                 <div className="form-group">
                     <label>{t('collections.descLabel')}</label>
-                    <textarea
-                        className="form-input"
-                        value={editDesc}
-                        onChange={(e) => setEditDesc(e.target.value)}
-                        placeholder={t('collections.descPlaceholder')}
-                        rows={2}
-                    />
+                    <textarea className="form-input" value={editDesc} onChange={(e) => setEditDesc(e.target.value)} placeholder={t('collections.descPlaceholder')} rows={2} />
                 </div>
             </Modal>
         </div>

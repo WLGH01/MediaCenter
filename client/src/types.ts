@@ -28,6 +28,9 @@ export interface PublicAuthorStats {
 }
 
 export interface Media {
+    width?: number;
+    height?: number;
+    publishedAt?: string;
     id: string;
     title: string;
     description: string;

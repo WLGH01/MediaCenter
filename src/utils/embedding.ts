@@ -39,6 +39,7 @@ async function embed(inputs: string[]): Promise<number[][]> {
     }
     const res = await fetch(`${config.embeddingBaseUrl}/embeddings`, {
         method: 'POST',
+        signal: AbortSignal.timeout(30000),
         headers: {
             'Content-Type': 'application/json',
             ...(config.embeddingApiKey ? { Authorization: `Bearer ${config.embeddingApiKey}` } : {}),

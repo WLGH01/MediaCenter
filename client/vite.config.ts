@@ -16,9 +16,9 @@ export default defineConfig({
             manifest: {
                 name: 'MediaCenter - 流媒体中心',
                 short_name: 'MediaCenter',
-                description: '高效的流媒体管理与播放平台',
-                theme_color: '#6c5ce7',
-                background_color: '#0f0f1a',
+                description: '私人视频媒体库与跨设备续播',
+                theme_color: '#0d0e11',
+                background_color: '#0d0e11',
                 display: 'standalone',
                 display_override: ['window-controls-overlay', 'standalone'],
                 orientation: 'portrait',
@@ -42,63 +42,67 @@ export default defineConfig({
                         src: '/icons/icon-maskable-512x512.png',
                         sizes: '512x512',
                         type: 'image/png',
-                        purpose: 'maskable',
+                        purpose: 'maskable'
                     },
                     // SVG（现代浏览器高 DPI 兜底）
                     {
                         src: '/icons/icon-192x192.svg',
                         sizes: '192x192',
-                        type: 'image/svg+xml',
+                        type: 'image/svg+xml'
                     },
                     {
                         src: '/icons/icon-512x512.svg',
                         sizes: '512x512',
-                        type: 'image/svg+xml',
+                        type: 'image/svg+xml'
                     },
                     {
                         src: '/icons/icon-maskable.svg',
                         sizes: '512x512',
                         type: 'image/svg+xml',
-                        purpose: 'maskable',
-                    },
+                        purpose: 'maskable'
+                    }
                 ],
                 screenshots: [],
                 shortcuts: [
+                    { name: '媒体库', url: '/library' },
+                    { name: '观看历史', url: '/history' },
                     {
                         name: '上传媒体',
                         short_name: '上传',
                         description: '上传新的媒体文件',
                         url: '/upload',
-                        icons: [{ src: '/icons/icon-192x192.svg', sizes: '192x192' }],
-                    },
-                ],
+                        icons: [{ src: '/icons/icon-192x192.svg', sizes: '192x192' }]
+                    }
+                ]
             },
             workbox: {
                 // SW 更新后立即接管所有已打开的页面（否则新 SW 不控制旧页面，
                 // 缩略图 /thumb 等依赖 SW 服务的请求会落到后端 404）
                 clientsClaim: true,
                 globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2,webmanifest}'],
-                globIgnores: ['**/offline.html'],
+                navigateFallback: 'index.html',
+                navigateFallbackDenylist: [/^\/api\//, /^\/mcp/, /^\/thumb/],
                 runtimeCaching: [
+                    { urlPattern: ({ url }) => url.pathname.startsWith('/api/') || url.pathname === '/mcp', handler: 'NetworkOnly' },
                     // 媒体文件：纯网络（不缓存大文件）
                     {
                         urlPattern: /\.(?:mp4|webm|ogg|mkv|mp3|wav|flac|m3u8|ts)($|\?)/i,
-                        handler: 'NetworkOnly',
+                        handler: 'NetworkOnly'
                     },
                     // 缩略图：缓存优先（由服务端生成或客户端生成后写入缓存）
                     {
                         urlPattern: /\/thumb($|\?)/i,
                         handler: 'CacheFirst',
                         options: {
-                            cacheName: 'thumbnails',
+                            cacheName: 'mc-frames-v2',
                             expiration: {
                                 maxEntries: 200,
-                                maxAgeSeconds: 60 * 60 * 24 * 365, // 1年
+                                maxAgeSeconds: 60 * 60 * 24 * 365 // 1年
                             },
                             cacheableResponse: {
-                                statuses: [0, 200],
-                            },
-                        },
+                                statuses: [0, 200]
+                            }
+                        }
                     },
                     // 图片资源：Stale-While-Revalidate
                     {
@@ -108,12 +112,12 @@ export default defineConfig({
                             cacheName: 'images',
                             expiration: {
                                 maxEntries: 100,
-                                maxAgeSeconds: 60 * 60 * 24 * 30, // 30天
+                                maxAgeSeconds: 60 * 60 * 24 * 30 // 30天
                             },
                             cacheableResponse: {
-                                statuses: [0, 200],
-                            },
-                        },
+                                statuses: [0, 200]
+                            }
+                        }
                     },
                     // 字体文件：缓存优先
                     {
@@ -123,46 +127,47 @@ export default defineConfig({
                             cacheName: 'fonts',
                             expiration: {
                                 maxEntries: 20,
-                                maxAgeSeconds: 60 * 60 * 24 * 365, // 1年
-                            },
-                        },
-                    },
+                                maxAgeSeconds: 60 * 60 * 24 * 365 // 1年
+                            }
+                        }
+                    }
                 ],
                 skipWaiting: true,
-                cleanupOutdatedCaches: true,
+                cleanupOutdatedCaches: true
             },
-            selfDestroying: process.env.NODE_ENV === 'development',
-        }),
+            selfDestroying: process.env.NODE_ENV === 'development'
+        })
     ],
     root: '.',
     base: '/',
     build: {
         outDir: resolve(__dirname, '..', 'dist', 'public'),
         emptyOutDir: true,
-        sourcemap: false,
+        sourcemap: false
     },
     resolve: {
         alias: {
-            '@': resolve(__dirname, 'src'),
-        },
+            '@': resolve(__dirname, 'src')
+        }
     },
     server: {
         port: 5173,
-        https: process.env.SSL_KEY && process.env.SSL_CERT
-            ? {
-                key: fs.readFileSync(process.env.SSL_KEY),
-                cert: fs.readFileSync(process.env.SSL_CERT),
-            }
-            : undefined,
+        https:
+            process.env.SSL_KEY && process.env.SSL_CERT
+                ? {
+                      key: fs.readFileSync(process.env.SSL_KEY),
+                      cert: fs.readFileSync(process.env.SSL_CERT)
+                  }
+                : undefined,
         proxy: {
             '/api': {
                 // 后端地址：默认宿主机的 443（docker 映射 443:3000）；
                 // 如后端跑在其它端口（如本地 tsx dev），用 VITE_API_PROXY 覆盖
                 target: process.env.VITE_API_PROXY ? String(process.env.VITE_API_PROXY) : 'https://127.0.0.1:443',
                 changeOrigin: true,
-                secure: false,
-            },
+                secure: false
+            }
         },
         host: true
-    },
+    }
 });

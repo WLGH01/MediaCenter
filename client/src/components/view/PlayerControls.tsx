@@ -1,4 +1,5 @@
-﻿import { useEffect, useState } from 'react';
+import { SkipBack, SkipForward } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { usePlaylistStore } from '../../stores/playlist';
@@ -102,7 +103,7 @@ export default function PlayerControls({ media, countdown = 0 }: Props) {
                     cycleLoop();
                     break;
                 case 'Delete':
-                    if (useAuthStore.getState().isAdmin) {
+                    if (useAuthStore.getState().isAdmin && window.confirm(t('view.delete') + ' · ' + media.title + '?')) {
                         e.preventDefault();
                         notify.promise(Api.deleteMedia(media.id), {
                             loading: t('view.deleting'),
@@ -123,28 +124,31 @@ export default function PlayerControls({ media, countdown = 0 }: Props) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [media.id]);
 
+    if (total <= 1 && getMediaType(media.mimeType) === 'video') return null;
     return (
         <>
             <div className="player-controls">
                 <div className="player-controls-left">
                     <button className="btn btn-secondary btn-sm" disabled={!hasPrev} onClick={goPrev}>
-                        ⏮ {t('view.prev')}
+                        <SkipBack size={15} /> {t('view.prev')}
                     </button>
                     {total > 1 && currentIndex >= 0 && (
-                        <span className="player-controls-position">{currentIndex + 1} / {total}</span>
+                        <span className="player-controls-position">
+                            {currentIndex + 1} / {total}
+                        </span>
                     )}
                     <button className="btn btn-secondary btn-sm" disabled={!hasNext} onClick={goNext}>
-                        {t('view.next')} ⏭
+                        {t('view.next')} <SkipForward size={15} />
                     </button>
                     {getMediaType(media.mimeType) === 'image' && (
                         <button className="btn btn-secondary btn-sm" onClick={openDurationEdit} title={t('view.setPlayDuration')}>
                             {countdown > 0
                                 ? t('view.timerSeconds', { n: countdown })
                                 : playerSettings.staticImageDuration > 0
-                                    ? t('view.timerSeconds', {
+                                  ? t('view.timerSeconds', {
                                         n: playerSettings.staticImageDuration
                                     })
-                                    : t('view.timing')}
+                                  : t('view.timing')}
                         </button>
                     )}
                 </div>
@@ -174,15 +178,7 @@ export default function PlayerControls({ media, countdown = 0 }: Props) {
                 }
             >
                 <p className="text-sm text-secondary mb-16">{t('view.staticImageDurationHint')}</p>
-                <input
-                    className="form-input"
-                    type="number"
-                    min="0"
-                    value={durationInput}
-                    onChange={(e) => setDurationInput(e.target.value)}
-                    placeholder={t('view.timing')}
-                    autoFocus
-                />
+                <input className="form-input" type="number" min="0" value={durationInput} onChange={(e) => setDurationInput(e.target.value)} placeholder={t('view.timing')} autoFocus />
             </Modal>
         </>
     );

@@ -1,3 +1,8 @@
+import { useQuery } from '@tanstack/react-query';
+import { Api } from '../../api';
+import { useCopy } from '../../cinema';
+import MediaCard from '../list/MediaCard';
+import Shelf from '../../pages/Shelf';
 import { useEffect, type ReactNode } from 'react';
 import type { Media } from '../../types';
 import { usePlaylistStore } from '../../stores/playlist';
@@ -25,16 +30,20 @@ interface PlayerLayoutProps {
     mediaWrapperStyle?: React.CSSProperties;
 }
 
-export default function PlayerLayout({
-    media,
-    children,
-    countdown = 0,
-    metaExtra,
-    actionsExtra,
-    mediaWrapperClass = 'player-wrapper',
-    mediaWrapperStyle
-}: PlayerLayoutProps) {
+export default function PlayerLayout({ media, children, countdown = 0, metaExtra, actionsExtra, mediaWrapperClass = 'player-wrapper', mediaWrapperStyle }: PlayerLayoutProps) {
     const { t } = useTranslation();
+    const c = useCopy();
+    const authorId = media.author?.id || media.authorId || undefined;
+    const related = useQuery({
+        queryKey: ['media', 'similar', media.id],
+        queryFn: async () => {
+            const same = authorId ? (await Api.listMedia({ type: 'video', authorId, activeOnly: true, limit: 10 })).items || [] : [];
+            const other = (await Api.listMedia({ type: 'video', activeOnly: true, search: media.title, hybrid: true, sortBy: 'relevance', limit: 10 })).items || [];
+            return [...new Map([...same, ...other].map((v) => [v.id, v])).values()].filter((v) => v.id !== media.id);
+        },
+        enabled: media.mimeType.startsWith('video/') && !usePlayerSettings.getState().theaterMode,
+        meta: { silent: true }
+    });
     const playlist = usePlaylistStore();
     const playerSettings = usePlayerSettings();
     const autoPlayVideo = playerSettings.autoPlayVideo;
@@ -73,6 +82,13 @@ export default function PlayerLayout({
                 </div>
                 {playlist.queue.length > 1 && <PlaylistSidebar media={media} />}
             </div>
+            {!theaterMode && !!related.data?.length && (
+                <Shelf title={c('相关推荐', 'More like this')}>
+                    {related.data.map((m) => (
+                        <MediaCard key={m.id} media={m} />
+                    ))}
+                </Shelf>
+            )}
         </div>
     );
 }

@@ -1,12 +1,12 @@
 import type { Request, Response } from 'express';
-import { eq, and, isNull } from 'drizzle-orm';
+
 import { isUuid } from '../utils/uuid';
 import mime from 'mime-types';
 import send from 'send';
-import { getDatabase, schema } from '../db/index';
+import { getStreamRecord } from '../repositories/stream';
 import { hasMinRole } from '../utils/roles';
 import { isString } from '../utils/env';
-import { updateMediaInfo } from './mediaController';
+import { updateMediaInfo } from '../services/media';
 import { access } from 'fs/promises';
 
 /**
@@ -22,24 +22,7 @@ export async function streamMedia(req: Request, res: Response): Promise<void> {
             return;
         }
 
-        const db = getDatabase();
-        const result = await db
-            .select({
-                id: schema.media.id,
-                filePath: schema.media.filePath,
-                mimeType: schema.media.mimeType,
-                minRole: schema.media.minRole,
-                fileName: schema.media.fileName,
-                uploaderId: schema.media.uploaderId,
-                mediaInfo: schema.media.mediaInfo,
-                fileSize: schema.media.fileSize
-            })
-            .from(schema.media)
-            .where(and(eq(schema.media.id, id), req.user?.role !== 'admin' ? isNull(schema.media.deletedAt) : undefined))
-            .limit(1)
-            .execute();
-
-        const mediaRecord = result[0];
+        const mediaRecord = await getStreamRecord(id, req.user?.role === 'admin');
 
         if (!mediaRecord) {
             res.status(404).json({ error: 'media.notFound' });
@@ -60,7 +43,9 @@ export async function streamMedia(req: Request, res: Response): Promise<void> {
 
         const filePath = mediaRecord.filePath;
 
-        try { await access(filePath); } catch {
+        try {
+            await access(filePath);
+        } catch {
             res.status(404).json({ error: 'media.fileNotFound' });
             return;
         }
@@ -110,22 +95,7 @@ export async function downloadMedia(req: Request, res: Response): Promise<void> 
             return;
         }
 
-        const db = getDatabase();
-        const result = await db
-            .select({
-                id: schema.media.id,
-                filePath: schema.media.filePath,
-                mimeType: schema.media.mimeType,
-                minRole: schema.media.minRole,
-                fileName: schema.media.fileName,
-                uploaderId: schema.media.uploaderId
-            })
-            .from(schema.media)
-            .where(and(eq(schema.media.id, id), req.user?.role !== 'admin' ? isNull(schema.media.deletedAt) : undefined))
-            .limit(1)
-            .execute();
-
-        const mediaRecord = result[0];
+        const mediaRecord = await getStreamRecord(id, req.user?.role === 'admin');
 
         if (!mediaRecord) {
             res.status(404).json({ error: 'media.notFound' });
@@ -145,7 +115,9 @@ export async function downloadMedia(req: Request, res: Response): Promise<void> 
         }
 
         const filePath = mediaRecord.filePath;
-        try { await access(filePath); } catch {
+        try {
+            await access(filePath);
+        } catch {
             res.status(404).json({ error: 'media.fileNotFound' });
             return;
         }
@@ -186,10 +158,7 @@ export async function serveThumbnail(req: Request, res: Response): Promise<void>
             return;
         }
 
-        const db = getDatabase();
-        const result = await db.select({ thumbPath: schema.media.thumbPath, minRole: schema.media.minRole, uploaderId: schema.media.uploaderId }).from(schema.media).where(and(eq(schema.media.id, id), req.user?.role !== 'admin' ? isNull(schema.media.deletedAt) : undefined)).limit(1).execute();
-
-        const mediaRecord = result[0];
+        const mediaRecord = await getStreamRecord(id, req.user?.role === 'admin');
 
         if (!mediaRecord || !mediaRecord.thumbPath) {
             res.status(404).json({ error: 'media.thumbNotFound' });
@@ -209,7 +178,9 @@ export async function serveThumbnail(req: Request, res: Response): Promise<void>
         }
 
         const filePath = mediaRecord.thumbPath;
-        try { await access(filePath); } catch {
+        try {
+            await access(filePath);
+        } catch {
             res.status(404).json({ error: 'media.fileNotFound' });
             return;
         }

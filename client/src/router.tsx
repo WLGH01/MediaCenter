@@ -7,6 +7,8 @@ import { lazy } from 'react';
 import { createBrowserRouter } from 'react-router-dom';
 import App from './App';
 
+const Settings = lazy(() => import('./pages/Settings'));
+const History = lazy(() => import('./pages/History'));
 const HomePage = lazy(() => import('./pages/HomePage'));
 const MediaLibraryPage = lazy(() => import('./pages/MediaLibraryPage'));
 const ProfilePage = lazy(() => import('./pages/ProfilePage'));
@@ -29,6 +31,8 @@ export const router = createBrowserRouter([
         element: <App />,
         children: [
             { index: true, element: <HomePage /> },
+            { path: 'settings', element: <Settings /> },
+            { path: 'history', element: <History /> },
             { path: 'library', element: <MediaLibraryPage /> },
             { path: 'profile', element: <ProfilePage /> },
             { path: 'user/:id', element: <UserPage /> },

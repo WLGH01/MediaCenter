@@ -79,7 +79,10 @@ async function doRefreshToken(): Promise<boolean> {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ refreshToken })
         });
-        if (!res.ok) return false;
+        if (!res.ok) {
+            if (res.status === 401 || res.status === 403 || res.status === 400) return false;
+            throw new ApiError(i18n.t('common.networkError'), res.status);
+        }
         const data = await res.json();
         if (!data?.token || !data?.refreshToken) return false;
         localStorage.setItem(AUTH_STORAGE_KEY, data.token);
@@ -87,8 +90,8 @@ async function doRefreshToken(): Promise<boolean> {
         // 通知 auth store 更新内存 access token（SSE 等依赖 token 的连接随之重建）
         window.dispatchEvent(new CustomEvent(TOKEN_REFRESHED_EVENT, { detail: { token: data.token } }));
         return true;
-    } catch {
-        return false;
+    } catch (err) {
+        throw err instanceof ApiError ? err : new ApiError(i18n.t('common.networkError'), 0);
     }
 }
 
@@ -143,7 +146,33 @@ async function request<T>(method: string, path: string, body?: unknown, isFormDa
     return data as T;
 }
 
+export interface Position {
+    height?: number;
+    streamUrl?: string;
+    authorName?: string;
+    authorId?: string;
+    media_id: string;
+    title: string;
+    mime_type: string;
+    position_sec: number;
+    duration_sec?: number;
+    completed: boolean;
+    last_watched_at: string;
+    thumbUrl?: string;
+    revision?: number;
+    sessionId?: string;
+}
 export const Api = {
+    history: (all = false) => request<{ items?: Position[] }>('GET', all ? '/me/history?limit=100' : '/me/continue?limit=100'),
+    readProgress: (id: string) => request<{ item?: Position }>('GET', '/media/' + id + '/progress'),
+    progress: (id: string, body: object) => request<Position>('PUT', '/media/' + id + '/progress', body),
+    subtitles: (id: string) => request<{ tracks?: { id: string; format: string; language?: string; url: string }[] }>('GET', '/media/' + id + '/subtitles'),
+    next: (collection: string, id: string) => request<{ nextId?: string }>('GET', '/collections/' + collection + '/next?mediaId=' + id),
+    devices: () => request<{ devices?: { id: string; name: string; last_active: string }[] }>('GET', '/auth/devices'),
+    revoke: (id: string) => request('DELETE', '/auth/devices/' + id),
+    jobs: (id: string) => request<{ status: string; progress: number }>('GET', '/admin/jobs/' + id),
+    submit: (body: object) => request<{ id: string }>('POST', '/admin/jobs', body),
+
     // 认证
     login(username: string, password: string) {
         return request<AuthResponse>('POST', '/auth/login', { username, password });
@@ -186,6 +215,12 @@ export const Api = {
     // 媒体
     listMedia(
         params: {
+            minHeight?: string;
+            maxHeight?: string;
+            minDuration?: string;
+            maxDuration?: string;
+            hybrid?: boolean;
+            activeOnly?: boolean;
             page?: number;
             limit?: number;
             type?: string;
@@ -199,6 +234,7 @@ export const Api = {
         } = {}
     ) {
         const url = new URL('/media', window.location.origin);
+        for (const key of ['minHeight', 'maxHeight', 'minDuration', 'maxDuration', 'hybrid', 'activeOnly'] as const) if (params[key]) url.searchParams.set(key, String(params[key]));
         if (params.page) url.searchParams.set('page', String(params.page));
         if (params.limit !== undefined) url.searchParams.set('limit', String(params.limit));
         if (params.type) url.searchParams.set('type', params.type);
@@ -265,8 +301,9 @@ export const Api = {
     },
 
     // 标签
-    listTags(params?: { page?: number; limit?: number; search?: string; sortBy?: string; sortOrder?: string }) {
+    listTags(params?: { type?: string; page?: number; limit?: number; search?: string; sortBy?: string; sortOrder?: string }) {
         const searchParams = new URLSearchParams();
+        if (params?.type) searchParams.set('type', params.type);
         if (params?.page && params.page > 1) searchParams.set('page', String(params.page));
         if (params?.limit && params.limit !== 20) searchParams.set('limit', String(params.limit));
         if (params?.search) searchParams.set('search', params.search);
@@ -343,10 +380,7 @@ export const Api = {
     },
 
     listMediaByPath(prefix: string) {
-        return request<{ items: { id: string; title: string; filePath: string }[] }>(
-            'GET',
-            `/admin/media-by-path?prefix=${encodeURIComponent(prefix)}`
-        );
+        return request<{ items: { id: string; title: string; filePath: string }[] }>('GET', `/admin/media-by-path?prefix=${encodeURIComponent(prefix)}`);
     },
 
     // API 令牌管理（管理面板生成静态 API 令牌）
@@ -372,8 +406,9 @@ export const Api = {
     },
 
     // 作者
-    listAuthors(params?: { page?: number; limit?: number; search?: string; sortBy?: string; sortOrder?: string }) {
+    listAuthors(params?: { type?: string; page?: number; limit?: number; search?: string; sortBy?: string; sortOrder?: string }) {
         const searchParams = new URLSearchParams();
+        if (params?.type) searchParams.set('type', params.type);
         if (params?.page && params.page > 1) searchParams.set('page', String(params.page));
         if (params?.limit && params.limit !== 20) searchParams.set('limit', String(params.limit));
         if (params?.search) searchParams.set('search', params.search);
@@ -400,6 +435,7 @@ export const Api = {
     },
 
     // ===== 收藏夹 =====
+    reorder: (id: string, mediaIds: string[]) => request('PUT', '/collections/' + id + '/order', { mediaIds }),
     listCollections() {
         return request<{
             collections: {
@@ -413,7 +449,7 @@ export const Api = {
         }>('GET', '/collections');
     },
 
-    createCollection(data: { name: string; description?: string }) {
+    createCollection(data: { kind?: string; name: string; description?: string }) {
         return request<{
             collection: {
                 id: string;
@@ -434,10 +470,7 @@ export const Api = {
         return request<{ message: string }>('DELETE', `/collections/${id}`);
     },
 
-    listCollectionMedia(
-        id: string,
-        params?: { page?: number; limit?: number; search?: string; type?: string; authorId?: string; tags?: string; sortBy?: string; sortOrder?: string }
-    ) {
+    listCollectionMedia(id: string, params?: { page?: number; limit?: number; search?: string; type?: string; authorId?: string; tags?: string; sortBy?: string; sortOrder?: string }) {
         const searchParams = new URLSearchParams();
         if (params?.page && params.page > 1) searchParams.set('page', String(params.page));
         if (params?.limit && params.limit !== 20) searchParams.set('limit', String(params.limit));

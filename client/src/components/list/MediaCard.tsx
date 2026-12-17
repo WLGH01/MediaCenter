@@ -1,3 +1,6 @@
+import { quality, usePrefs, useCopy } from '../../cinema';
+import { Api } from '../../api';
+import { useRef } from 'react';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -14,6 +17,7 @@ import { CheckIcon, CloseIcon, PlayIcon, QueueAddIcon } from '../base/Icons';
  * 兼容完整 Media（媒体库）与 stats.recent 的部分字段（首页），避免强依赖后端返回完整对象
  */
 export type CardMedia = Pick<Media, 'id' | 'title' | 'mimeType' | 'fileSize' | 'createdAt'> & {
+    height?: number;
     duration?: number | null;
     streamUrl?: string;
     thumbUrl?: string | null;
@@ -26,6 +30,7 @@ export type CardMedia = Pick<Media, 'id' | 'title' | 'mimeType' | 'fileSize' | '
 };
 
 interface MediaCardProps {
+    collectionId?: string;
     media: CardMedia;
     /** 显示上传者链接（默认 true） */
     showUploader?: boolean;
@@ -52,6 +57,7 @@ interface MediaCardProps {
  * - 支持批量选择模式、grid/list 双视图、时长徽章、加入队列、进度条
  */
 export default function MediaCard({
+    collectionId,
     media,
     showUploader = true,
     showAuthor = true,
@@ -66,6 +72,25 @@ export default function MediaCard({
 }: MediaCardProps) {
     const { t } = useTranslation();
     const navigate = useNavigate();
+    const enabled = usePrefs((s) => s.preview);
+    const [preview, setPreview] = useState('');
+    const [hover, setHover] = useState(false);
+    useEffect(() => {
+        if (!hover || !enabled || selectable || !media.mimeType.startsWith('video/')) return;
+        let active = true;
+        const timer = setTimeout(async () => {
+            try {
+                const r = await Api.refreshStreamToken(media.id);
+                if (active) setPreview(resolveApiUrl(r.streamUrl));
+            } catch {}
+        }, 450);
+        return () => {
+            active = false;
+            clearTimeout(timer);
+            setPreview('');
+        };
+    }, [hover, enabled, selectable, media.id]);
+
     const [thumbSrc, setThumbSrc] = useState<string | null>(media.thumbUrl ? resolveApiUrl(media.thumbUrl) : null);
 
     useEffect(() => {
@@ -76,14 +101,16 @@ export default function MediaCard({
         if (thumbSrc) return;
         if (!media.mimeType.startsWith('video/')) return;
         let cancelled = false;
-        void obtainThumbnailUrl(media.id, resolveApiUrl(media.streamUrl)).then((url) => {
-            if (!cancelled && url) setThumbSrc(url);
-        });
+        void (async () => obtainThumbnailUrl(media.id, resolveApiUrl(media.streamUrl || (await Api.refreshStreamToken(media.id)).streamUrl)))()
+            .catch(() => null)
+            .then((url) => {
+                if (!cancelled && url) setThumbSrc(url);
+            });
         return () => {
             cancelled = true;
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [media.id, media.thumbUrl, media.mimeType, media.streamUrl]);
+    }, [media.id, media.thumbUrl, media.mimeType, media.streamUrl, thumbSrc]);
 
     const kind = getMediaType(media.mimeType);
     const durationText = media.duration != null && media.duration > 0 ? formatDuration(media.duration) : '';
@@ -107,23 +134,54 @@ export default function MediaCard({
             onSelectToggle(media.id);
             return;
         }
-        navigate('/view/' + media.id);
+        navigate('/view/' + media.id + (collectionId ? '?collection=' + collectionId : ''));
     };
 
     return (
         <div
             className={`media-card${layout === 'list' ? ' media-card-list' : ''}${selectable ? ' selectable' : ''}${selected ? ' selected' : ''}`}
             onClick={handleCardClick}
+            tabIndex={0}
+            role="link"
+            aria-label={media.title}
+            onPointerEnter={(e) => {
+                if (e.pointerType === 'mouse' && !matchMedia('(prefers-reduced-motion: reduce)').matches) setHover(true);
+            }}
+            onPointerLeave={() => setHover(false)}
+            onKeyDown={(e) => {
+                if (e.target === e.currentTarget && e.key === 'Enter') handleCardClick();
+            }}
         >
             <div className="media-card-thumb">
                 {thumbSrc ? (
-                    <img src={thumbSrc} alt={media.title} className="img-cover" loading="lazy" />
+                    <img
+                        src={thumbSrc}
+                        alt={media.title}
+                        onError={() => {
+                            if (thumbSrc === resolveApiUrl(media.thumbUrl)) setThumbSrc(null);
+                        }}
+                        className="img-cover"
+                        loading="lazy"
+                    />
                 ) : media.mimeType.startsWith('image/') && media.streamUrl ? (
                     <img src={resolveApiUrl(media.streamUrl)} alt={media.title} className="img-cover" loading="lazy" />
                 ) : (
                     <span className="media-thumb-fallback">{getMediaIcon(media.mimeType)}</span>
                 )}
 
+                {preview && (
+                    <video
+                        className="preview"
+                        muted
+                        playsInline
+                        autoPlay
+                        src={preview + '#t=' + Math.floor((media.duration || 0) * 0.15)}
+                        onTimeUpdate={(e) => {
+                            if (e.currentTarget.currentTime > Math.floor((media.duration || 0) * 0.15) + 7) e.currentTarget.pause();
+                        }}
+                        onError={() => setPreview('')}
+                    />
+                )}
                 {selectable && (
                     <span className="media-card-select-box" aria-hidden="true">
                         {selected && <CheckIcon size={14} />}
@@ -141,20 +199,14 @@ export default function MediaCard({
                 {media.deletedAt ? (
                     <span className="media-card-deleted-badge">{t('common.deleted')}</span>
                 ) : (
-                    <span className={`media-type-badge badge-${kind}`}>{getMediaTypeLabel(media.mimeType)}</span>
+                    <span className={`media-type-badge badge-${kind}`}>{kind === 'video' ? quality(media.height) : getMediaTypeLabel(media.mimeType)}</span>
                 )}
 
                 {durationText && <span className="media-duration-badge">{durationText}</span>}
 
                 {!selectable && (
                     <div className="media-card-quick-actions">
-                        <button
-                            type="button"
-                            className="media-card-action-btn"
-                            title={t('view.addToQueue')}
-                            aria-label={t('view.addToQueue')}
-                            onClick={handleQueueAdd}
-                        >
+                        <button type="button" className="media-card-action-btn" title={t('view.addToQueue')} aria-label={t('view.addToQueue')} onClick={handleQueueAdd}>
                             <QueueAddIcon size={14} />
                         </button>
                         {onRemove && (
@@ -184,8 +236,7 @@ export default function MediaCard({
             <div className="media-card-body">
                 <h3 title={media.title}>{media.title}</h3>
                 <div className="media-meta">
-                    <span>{getMediaTypeLabel(media.mimeType)}</span>
-                    <span>{formatFileSize(media.fileSize)}</span>
+                    {layout === 'list' && !!media.fileSize && <span>{formatFileSize(media.fileSize)}</span>}
                     <span>{formatDate(media.createdAt, t)}</span>
                     {showUploader && media.uploaderName && media.uploaderId && (
                         <span

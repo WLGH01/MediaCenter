@@ -20,6 +20,7 @@ export interface ScanResult {
 }
 
 export interface ScanOptions {
+    onProgress?: (n: number) => Promise<void>;
     recursive?: boolean;
     uploaderId: string;
     /** 扫描触发者 id（SSE 不推回给触发者本人） */
@@ -93,6 +94,7 @@ export async function scanDirectory(dirPath: string, options: ScanOptions): Prom
 
                 result.imported++;
                 result.files.push(file.fullPath);
+                await options.onProgress?.(Math.floor(result.imported * 90 / toInsert.length)).catch(() => console.warn('Scan progress update failed'));
             } catch (err) {
                 result.errors++;
                 const errMsg = err instanceof Error ? err.message : String(err);

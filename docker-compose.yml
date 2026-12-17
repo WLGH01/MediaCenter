@@ -1,17 +1,25 @@
 services:
   app:
     build: .
-    image: mediacenter:latest
+    image: ${MC_IMAGE:-mediacenter:latest}
     restart: unless-stopped
     init: true
+    user: "10001:10001"
     ports:
       - "${PORT:-3000}:3000"
     env_file: .env
     environment:
-      DATABASE_URL: postgres://mediacenter:${POSTGRES_PASSWORD:-change-me}@db:5432/mediacenter
+      MC_DB_MODE: external
+      MC_BACKUP_DIR: /backups
+      MC_ALLOW_EMPTY_DB: ${MC_ALLOW_EMPTY_DB:-false}
+      MC_COMPOSE_DB: "true"
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      DATABASE_URL: ${DATABASE_URL:-}
       NODE_ENV: production
+      PORT: "3000"
     volumes:
       - ${MEDIA_DIR:-./uploads}:/app/uploads
+      - backups:/backups
     depends_on:
       db:
         condition: service_healthy
@@ -22,9 +30,8 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-
   db:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16
     restart: unless-stopped
     environment:
       POSTGRES_DB: mediacenter
@@ -34,11 +41,11 @@ services:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U mediacenter -d mediacenter"]
-      interval: 10s
+      interval: 3s
       timeout: 5s
-      retries: 5
+      retries: 20
     security_opt:
       - no-new-privileges:true
-
 volumes:
   pgdata:
+  backups:

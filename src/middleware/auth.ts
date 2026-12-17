@@ -1,6 +1,6 @@
+import { active } from '../services/session'
 import type { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
-import { eq } from 'drizzle-orm';
 import config from '../config';
 import { hasPermission } from '../utils/roles';
 import { isUuid } from '../utils/uuid';
@@ -16,6 +16,7 @@ declare global {
                 id: string | null;
                 username: string;
                 role: string;
+                deviceId?: string;
             };
         }
     }
@@ -41,6 +42,7 @@ export function resolveUserFromToken(token: string | null | undefined): Express.
         return {
             id: data.id,
             username: data.username,
+            deviceId: typeof data.deviceId === 'string' ? data.deviceId : undefined,
             role: data.role
         };
     } catch {
@@ -68,7 +70,7 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
 
     // 1. 同步解析：JWT 或环境变量 API_TOKEN
     const user = resolveUserFromToken(token);
-    if (user) {
+    if (user && (!user.deviceId || await active(user.id!, user.deviceId, user.role))) {
         req.user = user;
         next();
         return;

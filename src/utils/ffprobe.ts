@@ -1,6 +1,5 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import { stat } from 'fs/promises';
 
 const execFileAsync = promisify(execFile);
 

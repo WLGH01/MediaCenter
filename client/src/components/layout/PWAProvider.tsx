@@ -1,3 +1,4 @@
+import { queryClient } from '../../queryClient';
 import { useState, useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { apiUrl } from '../../api';
@@ -26,9 +27,15 @@ export default function PWAProvider({ children }: PWAProviderProps) {
         // 媒体变更推送 → 转发为窗口事件，供页面订阅刷新（与 SESSION_EXPIRED_EVENT 同模式）
         es.addEventListener('media.updated', (e) => {
             let detail: unknown = undefined;
-            try { detail = JSON.parse((e as MessageEvent).data ?? 'null'); } catch { /* ignore */ }
+            try {
+                detail = JSON.parse((e as MessageEvent).data ?? 'null');
+            } catch {
+                /* ignore */
+            }
+            void queryClient.invalidateQueries({ queryKey: ['media'] });
             window.dispatchEvent(new CustomEvent('mediacenter:media-updated', { detail }));
         });
+        es.addEventListener('job.progress', (e) => window.dispatchEvent(new CustomEvent('mc-job', { detail: JSON.parse((e as MessageEvent).data) })));
         return () => es.close();
     }, [token]);
 
@@ -37,7 +44,7 @@ export default function PWAProvider({ children }: PWAProviderProps) {
     useEffect(() => {
         const lockPortrait = () => {
             if (screen.orientation?.lock) {
-                screen.orientation.lock('portrait').catch(() => { });
+                screen.orientation.lock('portrait').catch(() => {});
             }
         };
         const unlockOrientation = () => {
@@ -49,14 +56,13 @@ export default function PWAProvider({ children }: PWAProviderProps) {
         const onFullscreenExit = () => lockPortrait();
 
         lockPortrait();
-        document.addEventListener('fullscreenchange', () => {
-            document.fullscreenElement ? unlockOrientation() : lockPortrait();
-        });
+        const changed = () => (document.fullscreenElement ? unlockOrientation() : lockPortrait());
+        document.addEventListener('fullscreenchange', changed);
         document.addEventListener('vjs-fullscreen-enter', onFullscreenEnter);
         document.addEventListener('vjs-fullscreen-exit', onFullscreenExit);
 
         return () => {
-            document.removeEventListener('fullscreenchange', onFullscreenExit);
+            document.removeEventListener('fullscreenchange', changed);
             document.removeEventListener('vjs-fullscreen-enter', onFullscreenEnter);
             document.removeEventListener('vjs-fullscreen-exit', onFullscreenExit);
             unlockOrientation();
@@ -72,18 +78,23 @@ export default function PWAProvider({ children }: PWAProviderProps) {
                 role="alert"
                 style={{
                     position: 'fixed',
-                    top: 0,
+                    bottom: 'calc(78px + env(safe-area-inset-bottom))',
+                    margin: 'auto',
+                    width: 'fit-content',
+                    maxWidth: '90%',
+                    pointerEvents: 'none',
+                    borderRadius: 12,
                     left: 0,
                     right: 0,
                     zIndex: 'var(--z-banner)',
-                    background: 'var(--danger)',
+                    background: '#913740',
                     color: '#fff',
                     textAlign: 'center',
                     padding: '6px 12px',
                     fontSize: 13,
                     fontWeight: 500,
-                    transform: online ? 'translateY(-100%)' : 'translateY(0)',
-                    transition: 'transform 0.3s ease-in-out',
+                    opacity: online ? 0 : 1,
+                    transition: 'opacity 0.3s ease-in-out'
                 }}
             >
                 {t('pwa.offlineBanner')}

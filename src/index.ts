@@ -1,3 +1,7 @@
+import { mount, enabled as mcpEnabled } from './mcp';
+import extensions from './routes/extensions';
+import { worker, stopJobs } from './jobs';
+import { active } from './services/session';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import helmet from 'helmet';
 import http from 'http';
@@ -106,6 +110,7 @@ app.use(cors({
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
 }));
 
+mount(app);
 app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || '1mb' }));
 app.use(express.urlencoded({ extended: true, limit: process.env.JSON_BODY_LIMIT || '1mb' }));
 
@@ -227,6 +232,7 @@ app.get('/api/events', async (req: Request, res: Response) => {
         // 数据库 API 令牌（管理面板生成）
         user = await resolveDbApiToken(queryToken);
     }
+    if (user?.deviceId && !(await active(user.id!, user.deviceId, user.role))) user = null;
     const connUser = user ?? req.user ?? { id: null, username: 'guest', role: 'guest' };
     const conn: SseConnection = { res, user: connUser };
     sseConnections.add(conn);
@@ -268,6 +274,7 @@ app.get('/api/events', async (req: Request, res: Response) => {
  * - 无可见性信息的事件广播
  */
 function shouldPushToUser(user: { id: string | null; username: string; role: string }, event: string, payload: unknown): boolean {
+    if (event === 'job.progress') return !!user.id && (payload as { actor: string }).actor === user.id;
     if (event !== 'media.updated') return true;
     const p = payload as MediaEventPayload | undefined;
     if (!p) return true;
@@ -286,6 +293,7 @@ import tagsRoutes from './routes/tags';
 import authorsRoutes from './routes/authors';
 import usersRoutes from './routes/users';
 import collectionRoutes from './routes/collections';
+app.use('/api', extensions);
 app.use('/api/auth', authLimiter, authRoutes);
 app.use('/api/media', apiLimiter, mediaRoutes);
 app.use('/api/stream', resolveStreamUser, streamLimiter, streamRoutes);
@@ -331,6 +339,7 @@ async function gracefulShutdown(signal: string) {
     await Promise.allSettled(activeServers.map(s => new Promise<void>((resolve, reject) => {
         s.close((err) => (err ? reject(err) : resolve()));
     })));
+    stopJobs();
     await closeDatabase();
     process.exit(0);
 }
@@ -364,15 +373,19 @@ async function onServerReady() {
     ensureUploadDir();
     await initDatabase();
     await ensureDefaultUsers();
-    if (config.apiToken) {
+    if (config.apiToken || mcpEnabled) {
         // 静态 API 令牌启用时创建专属服务账户（映射到真实用户 id）
         await ensureApiUser();
     }
+    void worker();
     app.set('maintenance', false);
     console.log('[Server] 数据库就绪，服务已开通');
 }
 
-if (config.sslEnabled) {
+if (process.argv.includes('--migrate-only')) {
+    await initDatabase();
+    await closeDatabase();
+} else if (config.sslEnabled) {
     // ── HTTPS 模式（仅监听 HTTPS，不启动 HTTP） ──
     console.log('[SSL] 证书:', config.sslCert);
     console.log('[SSL] 私钥:', config.sslKey);

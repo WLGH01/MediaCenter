@@ -1,3 +1,9 @@
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useAuthStore } from '../../stores/auth';
+import { queryClient } from '../../queryClient';
+import { ApiError } from '../../apiError';
+import { useCopy, quality } from '../../cinema';
+import PlayerMeta from './PlayerMeta';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Api, resolveApiUrl } from '../../api';
@@ -39,6 +45,17 @@ interface Props {
 
 export default function VideoPlayer({ media }: Props) {
     const { t } = useTranslation();
+    const c = useCopy(),
+        navigate = useNavigate();
+    const collection = useSearchParams()[0].get('collection');
+    const [info, setInfo] = useState(false);
+    const [nextId, setNextId] = useState('');
+    useEffect(() => {
+        if (collection)
+            Api.next(collection, media.id)
+                .then((r) => setNextId(r.nextId || ''))
+                .catch(() => {});
+    }, [media.id, collection]);
     const playerSettings = usePlayerSettings();
     const videoRef = useRef<HTMLVideoElement>(null);
     const playerRef = useRef<{ dispose: () => void } | null>(null);
@@ -63,9 +80,12 @@ export default function VideoPlayer({ media }: Props) {
         }, 1200);
     }, []);
 
-    useEffect(() => () => {
-        if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current);
-    }, []);
+    useEffect(
+        () => () => {
+            if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current);
+        },
+        []
+    );
 
     const toggleTheater = useCallback(() => {
         const next = !usePlayerSettings.getState().theaterMode;
@@ -112,6 +132,51 @@ export default function VideoPlayer({ media }: Props) {
     useEffect(() => {
         if (!videoRef.current) return;
         let disposed = false;
+        const user = useAuthStore.getState().user?.id;
+        let sessionId: string | undefined,
+            revision: number | undefined,
+            conflict = false,
+            lastSent = 0,
+            started = false;
+        const resumeFromServer = user
+            ? Api.readProgress(media.id)
+                  .then(({ item }) => {
+                      revision = item?.revision || 0;
+                      return item?.completed ? 0 : item?.position_sec;
+                  })
+                  .catch(() => undefined)
+            : Promise.resolve(undefined);
+        let pending: Promise<unknown> = resumeFromServer;
+        const report = (force = false) => {
+            const el = videoRef.current || videoSnapshot;
+            if (!user || !el || !started || !isFinite(el.duration) || el.duration <= 0 || (!force && Date.now() - lastSent < 10000)) return;
+            const positionSec = el.currentTime,
+                durationSec = el.duration,
+                completed = el.ended || positionSec >= durationSec * 0.95;
+            if (!positionSec && !completed) return;
+            lastSent = Date.now();
+            pending = pending
+                .then(async () => {
+                    if (conflict || useAuthStore.getState().user?.id !== user || revision === undefined) return;
+                    const saved = await Api.progress(media.id, { positionSec, durationSec, completed, sessionId, revision });
+                    sessionId = saved.sessionId;
+                    revision = saved.revision;
+                    void queryClient.invalidateQueries({ queryKey: ['watch', user] });
+                })
+                .catch((err) => {
+                    if (err instanceof ApiError && err.status === 409) conflict = true;
+                });
+        };
+        const flush = () => report(true);
+        window.addEventListener('pagehide', flush);
+        const videoSnapshot = videoRef.current;
+        videoSnapshot.addEventListener(
+            'playing',
+            () => {
+                started = true;
+            },
+            { once: true }
+        );
 
         import('video.js').then((mod) => {
             if (disposed || !videoRef.current) return;
@@ -127,6 +192,21 @@ export default function VideoPlayer({ media }: Props) {
             playerRef.current = player;
 
             player.ready(() => {
+                Api.subtitles(media.id)
+                    .then(({ tracks }) => {
+                        if (!disposed)
+                            for (const track of tracks || [])
+                                player.addRemoteTextTrack(
+                                    {
+                                        kind: 'subtitles',
+                                        label: (track.language || c('外挂字幕', 'External')) + ' · ' + track.format.toUpperCase(),
+                                        src: resolveApiUrl(track.url + '&format=vtt'),
+                                        srclang: track.language || 'und'
+                                    },
+                                    false
+                                );
+                    })
+                    .catch(() => {});
                 player.playbackRate(savedPlaybackRate);
                 player.volume(savedVolume);
                 player.muted(savedMuted);
@@ -147,7 +227,7 @@ export default function VideoPlayer({ media }: Props) {
                         const wasPaused = video.paused;
                         video.src = newUrl;
                         video.currentTime = ct;
-                        if (!wasPaused) video.play().catch(() => { });
+                        if (!wasPaused) video.play().catch(() => {});
                         return true;
                     } catch {
                         return false;
@@ -157,13 +237,21 @@ export default function VideoPlayer({ media }: Props) {
                 player.on('error', async () => {
                     const err = player.error();
                     if (!err) return;
-                    if (err.code !== 3 && await refreshStream()) return;
+                    if (err.code !== 3 && (await refreshStream())) return;
                     let errMsg: string;
                     switch (err.code) {
-                        case 4: errMsg = t('view.errorFormatUnsupported', { mimeType: media.mimeType }); break;
-                        case 3: errMsg = t('view.errorDecodeFailed'); break;
-                        case 2: errMsg = t('view.errorNetwork'); break;
-                        default: errMsg = t('view.errorUnknown', { code: err.code, message: err.message || '' }); break;
+                        case 4:
+                            errMsg = t('view.errorFormatUnsupported', { mimeType: media.mimeType });
+                            break;
+                        case 3:
+                            errMsg = t('view.errorDecodeFailed');
+                            break;
+                        case 2:
+                            errMsg = t('view.errorNetwork');
+                            break;
+                        default:
+                            errMsg = t('view.errorUnknown', { code: err.code, message: err.message || '' });
+                            break;
                     }
                     console.error('[VideoPlayer] 播放错误:', errMsg, err);
                 });
@@ -189,7 +277,7 @@ export default function VideoPlayer({ media }: Props) {
                 const el = videoRef.current;
                 let lastSavedAt = 0;
                 if (el) {
-                    const onMeta = () => {
+                    const onMeta = async () => {
                         const vw = el.videoWidth,
                             vh = el.videoHeight;
                         if (vw > 0 && vh > 0 && vh > vw) {
@@ -200,7 +288,9 @@ export default function VideoPlayer({ media }: Props) {
                             setPortraitMaxWidth(null);
                         }
                         // 断点续播
-                        const resume = usePlaybackHistory.getState().getResumeTime(media.id);
+                        const remote = await resumeFromServer;
+                        if (disposed || el.currentTime > 2) return;
+                        const resume = remote ?? usePlaybackHistory.getState().getResumeTime(media.id);
                         if (resume > 0 && (!el.duration || resume < el.duration - 5)) {
                             el.currentTime = resume;
                             showHud(t('view.resumedFrom', { time: formatDuration(resume) }));
@@ -213,18 +303,28 @@ export default function VideoPlayer({ media }: Props) {
                         const now = Date.now();
                         if (now - lastSavedAt < 3000) return;
                         lastSavedAt = now;
-                        usePlaybackHistory.getState().saveProgress(media, el.currentTime, el.duration);
+                        report();
+                        if (useAuthStore.getState().user?.id === user) usePlaybackHistory.getState().saveProgress(media, el.currentTime, el.duration);
                     };
                     const onPause = () => {
-                        usePlaybackHistory.getState().saveProgress(media, el.currentTime, el.duration);
+                        report(true);
+                        if (useAuthStore.getState().user?.id === user) usePlaybackHistory.getState().saveProgress(media, el.currentTime, el.duration);
                     };
                     el.addEventListener('timeupdate', onTimeUpdate);
                     el.addEventListener('pause', onPause);
                 }
 
-                player.on('ended', () => {
+                player.on('ended', async () => {
+                    report(true);
                     if (videoRef.current) {
-                        usePlaybackHistory.getState().saveProgress(media, videoRef.current.duration || 0, videoRef.current.duration);
+                        if (useAuthStore.getState().user?.id === user) usePlaybackHistory.getState().saveProgress(media, videoRef.current.duration || 0, videoRef.current.duration);
+                    }
+                    if (collection) {
+                        if (usePlayerSettings.getState().autoPlayVideo) {
+                            const result = await Api.next(collection, media.id).catch(() => null);
+                            if (!disposed && result?.nextId) navigate('/view/' + result.nextId + '?collection=' + collection);
+                        }
+                        return;
                     }
                     const nextIdx = usePlaylistStore.getState().getNextIndex();
                     if (nextIdx >= 0) {
@@ -252,11 +352,12 @@ export default function VideoPlayer({ media }: Props) {
             });
         });
 
-        const videoSnapshot = videoRef.current;
         return () => {
+            report(true);
+            window.removeEventListener('pagehide', flush);
             disposed = true;
             if (videoSnapshot) {
-                usePlaybackHistory.getState().saveProgress(media, videoSnapshot.currentTime || 0, videoSnapshot.duration);
+                if (useAuthStore.getState().user?.id === user) usePlaybackHistory.getState().saveProgress(media, videoSnapshot.currentTime || 0, videoSnapshot.duration);
             }
             if (playerRef.current) {
                 playerRef.current.dispose();
@@ -271,7 +372,7 @@ export default function VideoPlayer({ media }: Props) {
         const el = videoRef.current;
         if (!el) return;
         const handler = (e: KeyboardEvent) => {
-            if (e.ctrlKey || e.metaKey || e.altKey) return;
+            if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector('.modal-open,.cmd-overlay')) return;
             if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
             switch (e.key) {
                 case 'ArrowUp':
@@ -298,7 +399,7 @@ export default function VideoPlayer({ media }: Props) {
                     break;
                 case ' ':
                     e.preventDefault();
-                    if (el.paused) el.play().catch(() => { });
+                    if (el.paused) el.play().catch(() => {});
                     else el.pause();
                     break;
                 case 'm':
@@ -307,6 +408,9 @@ export default function VideoPlayer({ media }: Props) {
                     el.muted = !el.muted;
                     usePlayerSettings.getState().setMuted(el.muted);
                     showHud(el.muted ? '🔇' : `🔊 ${Math.round(el.volume * 100)}%`);
+                    break;
+                case 'Escape':
+                    if (usePlayerSettings.getState().theaterMode && !document.fullscreenElement) toggleTheater();
                     break;
                 case 't':
                 case 'T':
@@ -371,7 +475,11 @@ export default function VideoPlayer({ media }: Props) {
                 active: false,
                 wasPlaying: !videoEl.paused
             };
-            try { videoEl.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+            try {
+                videoEl.setPointerCapture(e.pointerId);
+            } catch {
+                /* ignore */
+            }
         };
 
         const onPointerMove = (e: PointerEvent) => {
@@ -394,12 +502,16 @@ export default function VideoPlayer({ media }: Props) {
             if (!dragState || e.pointerId !== dragState.pointerId) return;
             const { active, lastTime, wasPlaying } = dragState;
             dragState = null;
-            try { videoEl.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+            try {
+                videoEl.releasePointerCapture(e.pointerId);
+            } catch {
+                /* ignore */
+            }
 
             if (active) {
                 videoEl.currentTime = lastTime;
                 setSeekOverlay(null);
-                if (wasPlaying) videoEl.play().catch(() => { });
+                if (wasPlaying) videoEl.play().catch(() => {});
                 return;
             }
 
@@ -408,13 +520,19 @@ export default function VideoPlayer({ media }: Props) {
             const now = Date.now();
             if (now - lastTap < VIDEO_DOUBLE_CLICK_MS) {
                 lastTap = 0;
-                if (tapTimer !== null) { window.clearTimeout(tapTimer); tapTimer = null; }
-                if (videoEl.paused) videoEl.play().catch(() => { });
+                if (tapTimer !== null) {
+                    window.clearTimeout(tapTimer);
+                    tapTimer = null;
+                }
+                if (videoEl.paused) videoEl.play().catch(() => {});
                 else videoEl.pause();
             } else {
                 lastTap = now;
                 if (tapTimer !== null) window.clearTimeout(tapTimer);
-                tapTimer = window.setTimeout(() => { tapTimer = null; lastTap = 0; }, VIDEO_DOUBLE_CLICK_MS);
+                tapTimer = window.setTimeout(() => {
+                    tapTimer = null;
+                    lastTap = 0;
+                }, VIDEO_DOUBLE_CLICK_MS);
             }
         };
 
@@ -439,41 +557,30 @@ export default function VideoPlayer({ media }: Props) {
 
     const actionsExtra = (
         <>
-            <button
-                type="button"
-                className={`btn btn-sm ${theaterMode ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={toggleTheater}
-                title={`${t('view.theaterMode')} (T)`}
-            >
+            <button className="btn btn-secondary btn-sm" onClick={() => setInfo(true)}>
+                {quality(media.height) || c('原画', 'Original')} · {c('媒体信息', 'Media info')}
+            </button>
+            {nextId && (
+                <button className="btn btn-primary btn-sm" onClick={() => navigate('/view/' + nextId + '?collection=' + collection)}>
+                    {c('下一集', 'Next episode')}
+                </button>
+            )}
+
+            <button type="button" className={`btn btn-sm ${theaterMode ? 'btn-primary' : 'btn-secondary'}`} onClick={toggleTheater} title={`${t('view.theaterMode')} (T)`}>
                 <TheaterIcon size={14} />
                 {t('view.theaterMode')}
             </button>
             {document.pictureInPictureEnabled && (
-                <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => void togglePip()}
-                    title={`${t('view.pip')} (P)`}
-                >
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => void togglePip()} title={`${t('view.pip')} (P)`}>
                     <PipIcon size={14} />
                     {t('view.pip')}
                 </button>
             )}
-            <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={captureFrame}
-                title={t('view.screenshot')}
-            >
+            <button type="button" className="btn btn-secondary btn-sm" onClick={captureFrame} title={t('view.screenshot')}>
                 <CameraIcon size={14} />
                 {t('view.screenshot')}
             </button>
-            <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setShowShortcuts(true)}
-                title={`${t('view.shortcuts')} (?)`}
-            >
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowShortcuts(true)} title={`${t('view.shortcuts')} (?)`}>
                 <KeyboardIcon size={14} />
             </button>
         </>
@@ -481,11 +588,13 @@ export default function VideoPlayer({ media }: Props) {
 
     return (
         <>
-            <PlayerLayout
-                media={media}
-                mediaWrapperStyle={!theaterMode && portraitMaxWidth ? { maxWidth: portraitMaxWidth } : undefined}
-                actionsExtra={actionsExtra}
-            >
+            <Modal open={info} title={c('原画与媒体信息', 'Original & metadata')} onClose={() => setInfo(false)}>
+                <div className="film-metadata">
+                    <p>{media.width && media.height ? media.width + ' × ' + media.height : media.mimeType}</p>
+                    <PlayerMeta media={media} />
+                </div>
+            </Modal>
+            <PlayerLayout media={media} mediaWrapperStyle={!theaterMode && portraitMaxWidth ? { maxWidth: portraitMaxWidth } : undefined} actionsExtra={actionsExtra}>
                 <div className="video-gesture-wrap">
                     <video ref={videoRef} className="video-js vjs-default-skin vjs-big-play-centered" controls autoPlay={autoPlayVideo} preload="auto">
                         <source src={streamUrl} type={media.mimeType} />
@@ -504,23 +613,45 @@ export default function VideoPlayer({ media }: Props) {
             <Modal open={showShortcuts} title={t('view.shortcutsTitle')} onClose={() => setShowShortcuts(false)} footer={null}>
                 <div className="shortcuts-grid">
                     <span className="shortcut-desc">{t('view.shortcutPlayPause')}</span>
-                    <span className="shortcut-keys"><span className="cmd-kbd">Space</span></span>
+                    <span className="shortcut-keys">
+                        <span className="cmd-kbd">Space</span>
+                    </span>
                     <span className="shortcut-desc">{t('view.shortcutSeek')}</span>
-                    <span className="shortcut-keys"><span className="cmd-kbd">←</span><span className="cmd-kbd">→</span></span>
+                    <span className="shortcut-keys">
+                        <span className="cmd-kbd">←</span>
+                        <span className="cmd-kbd">→</span>
+                    </span>
                     <span className="shortcut-desc">{t('view.shortcutVolume')}</span>
-                    <span className="shortcut-keys"><span className="cmd-kbd">↑</span><span className="cmd-kbd">↓</span></span>
+                    <span className="shortcut-keys">
+                        <span className="cmd-kbd">↑</span>
+                        <span className="cmd-kbd">↓</span>
+                    </span>
                     <span className="shortcut-desc">{t('view.shortcutMute')}</span>
-                    <span className="shortcut-keys"><span className="cmd-kbd">M</span></span>
+                    <span className="shortcut-keys">
+                        <span className="cmd-kbd">M</span>
+                    </span>
                     <span className="shortcut-desc">{t('view.shortcutSpeed')}</span>
-                    <span className="shortcut-keys"><span className="cmd-kbd">[</span><span className="cmd-kbd">]</span></span>
+                    <span className="shortcut-keys">
+                        <span className="cmd-kbd">[</span>
+                        <span className="cmd-kbd">]</span>
+                    </span>
                     <span className="shortcut-desc">{t('view.theaterMode')}</span>
-                    <span className="shortcut-keys"><span className="cmd-kbd">T</span></span>
+                    <span className="shortcut-keys">
+                        <span className="cmd-kbd">T</span>
+                    </span>
                     <span className="shortcut-desc">{t('view.pip')}</span>
-                    <span className="shortcut-keys"><span className="cmd-kbd">P</span></span>
+                    <span className="shortcut-keys">
+                        <span className="cmd-kbd">P</span>
+                    </span>
                     <span className="shortcut-desc">{t('view.shortcutPlaylist')}</span>
-                    <span className="shortcut-keys"><span className="cmd-kbd">Ctrl</span><span className="cmd-kbd">←/→</span></span>
+                    <span className="shortcut-keys">
+                        <span className="cmd-kbd">Ctrl</span>
+                        <span className="cmd-kbd">←/→</span>
+                    </span>
                     <span className="shortcut-desc">{t('cmd.triggerHint')}</span>
-                    <span className="shortcut-keys"><span className="cmd-kbd">Ctrl+K</span></span>
+                    <span className="shortcut-keys">
+                        <span className="cmd-kbd">Ctrl+K</span>
+                    </span>
                 </div>
             </Modal>
         </>

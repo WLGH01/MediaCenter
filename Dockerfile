@@ -41,7 +41,7 @@ WORKDIR /app
 # - postgresql-contrib (提供 pg_trgm 扩展)
 # - postgresql-pgvector (提供 vector 扩展)
 # - su-exec (轻量级 gosu 替代品，用于在 entrypoint 中安全降权运行 postgres 和 mediacenter)
-RUN apk add --no-cache ffmpeg postgresql postgresql-contrib postgresql-pgvector su-exec \
+RUN apk add --no-cache ffmpeg postgresql postgresql-client postgresql-contrib postgresql-pgvector su-exec \
     && pg_ctl --version | grep -q " 18\." \
     && addgroup -S -g 10001 mediacenter \
     && adduser -S -D -H -u 10001 -G mediacenter mediacenter
@@ -56,11 +56,13 @@ COPY --from=server-builder /app/dist/index.js ./index.js
 COPY --from=client-builder /app/dist/public ./public
 
 # 复制启动脚本并赋予执行权限
+COPY entity-dict.json /config/entity-dict.json
+COPY LICENSE ./LICENSE
 COPY entrypoint.sh ./entrypoint.sh
-RUN chmod +x ./entrypoint.sh
+RUN chmod +x ./entrypoint.sh && mkdir -p /backups /app/uploads && chown 10001:10001 /backups /app/uploads && chmod 700 /backups
 
-# 暴露端口 (3000: 媒体中心 Web, 5432: 本地内置 PG 可选暴露)
-EXPOSE 3000 5432
+# Database traffic stays inside the container.
+EXPOSE 3000
 
 # PostgreSQL 数据默认卷路径
 ENV PGDATA=/var/lib/postgresql/data

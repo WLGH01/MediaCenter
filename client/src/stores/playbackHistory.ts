@@ -2,7 +2,11 @@ import { create } from 'zustand';
 import type { Media } from '../types';
 import { STORAGE_PREFIX } from '../config';
 
-const STORAGE_KEY = STORAGE_PREFIX + 'playback_history';
+let STORAGE_KEY = STORAGE_PREFIX + 'playback_history:guest';
+export function switchHistory(id?: string) {
+    STORAGE_KEY = STORAGE_PREFIX + 'playback_history:' + (id || 'guest');
+    usePlaybackHistory.setState({ items: loadHistory() });
+}
 const MAX_HISTORY_ITEMS = 24;
 
 export interface PlaybackHistoryEntry {
@@ -68,7 +72,7 @@ export const usePlaybackHistory = create<PlaybackHistoryState>((set, get) => ({
                 authorId: media.author?.id ?? media.authorId ?? existing?.authorId ?? null,
                 authorName: media.author?.name ?? media.authorName ?? existing?.authorName ?? null,
                 uploaderId: media.uploaderId,
-                uploaderName: media.uploaderName ?? existing?.uploaderName ?? null,
+                uploaderName: media.uploaderName ?? existing?.uploaderName ?? null
             };
             const next = [entry, ...state.items.filter((x) => x.id !== media.id)].slice(0, MAX_HISTORY_ITEMS);
             persistHistory(next);
@@ -78,7 +82,7 @@ export const usePlaybackHistory = create<PlaybackHistoryState>((set, get) => ({
 
     saveProgress: (media, currentTime, totalDuration) => {
         if (!Number.isFinite(currentTime) || currentTime < 0) return;
-        const dur = totalDuration && Number.isFinite(totalDuration) && totalDuration > 0 ? totalDuration : media.duration ?? 0;
+        const dur = totalDuration && Number.isFinite(totalDuration) && totalDuration > 0 ? totalDuration : (media.duration ?? 0);
         const isCompleted = dur > 0 && currentTime / dur >= 0.95;
         const normalizedTime = isCompleted ? 0 : Math.floor(currentTime);
 
@@ -97,7 +101,7 @@ export const usePlaybackHistory = create<PlaybackHistoryState>((set, get) => ({
                 authorId: media.author?.id ?? media.authorId ?? existing?.authorId ?? null,
                 authorName: media.author?.name ?? media.authorName ?? existing?.authorName ?? null,
                 uploaderId: media.uploaderId,
-                uploaderName: media.uploaderName ?? existing?.uploaderName ?? null,
+                uploaderName: media.uploaderName ?? existing?.uploaderName ?? null
             };
             const next = [entry, ...state.items.filter((x) => x.id !== media.id)].slice(0, MAX_HISTORY_ITEMS);
             persistHistory(next);
@@ -123,5 +127,5 @@ export const usePlaybackHistory = create<PlaybackHistoryState>((set, get) => ({
     clearHistory: () => {
         persistHistory([]);
         set({ items: [] });
-    },
+    }
 }));

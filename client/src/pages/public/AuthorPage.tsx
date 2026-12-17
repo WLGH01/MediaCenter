@@ -1,3 +1,4 @@
+import {usePrefs} from '../../cinema'
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -20,6 +21,7 @@ export default function AuthorPage() {
     const { id } = useParams();
     const { t } = useTranslation();
     const navigate = useNavigate();
+    const mixed=usePrefs(s=>s.mixed)
     const [page, setPage] = useState(1);
 
     const { data, isError } = useQuery({
@@ -29,9 +31,9 @@ export default function AuthorPage() {
     });
 
     const { data: mediaList, isFetching } = useQuery({
-        queryKey: ['public-author-media', id, page],
+        queryKey: ['public-author-media', id, page,mixed],
         queryFn: () =>
-            Api.listMedia({
+            Api.listMedia({ type:mixed?undefined:'video', activeOnly:true,
                 authorId: id,
                 page,
                 limit: PAGE_SIZE,
@@ -63,8 +65,8 @@ export default function AuthorPage() {
     return (
         <div className="author-page">
             <div className="card section-card">
-                <div className="author-header">
-                    <div className="author-avatar">✒️</div>
+                <div className="author-header portrait">
+                    <div className="author-avatar">{author?.name?.[0]}</div>
                     <div className="author-info">
                         <h1 className="author-name">{author?.name ?? '…'}</h1>
                         {author && (author.altNames || []).length > 0 && (
@@ -93,7 +95,7 @@ export default function AuthorPage() {
                 </div>
             </div>
 
-            {stats && (
+            {mixed&&stats && (
                 <div className="card section-card">
                     <div className="card-header">
                         <h2>{t('author.mediaStats')}</h2>
@@ -121,7 +123,7 @@ export default function AuthorPage() {
 
             <div className="card section-card">
                 <div className="card-header">
-                    <h2>{t('author.media')}</h2>
+                    <h2>{t('author.media')} · {mediaList?.pagination?.total||0}</h2>
                 </div>
                 {isFetching && items.length === 0 ? (
                     <LoadingState />

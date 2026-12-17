@@ -1,3 +1,4 @@
+import { useAuthStore } from '../stores/auth';
 // ---------------------------------------------------------------------------
 // 客户端缩略图生成与缓存
 // 用于服务端未提供缩略图的视频/音频文件，在浏览器端生成缩略图并存入
@@ -8,17 +9,15 @@ import { findAtom, findAtomScan, parseFirstVideoFrame, getVideoStbl, buildSample
 import { createLogger } from './log';
 import { THUMBNAIL_WIDTH } from '../config';
 
-const THUMB_CACHE = 'thumbnails';
+const THUMB_CACHE = 'mc-frames-v2';
 const THUMB_PREFIX = '/thumb?id=';
-const HEAD_SIZE = 1_048_576;  // 拉取文件头部 1MB（覆盖 ~90% 的头部位 moov）
-const TAIL_SIZE = 1_048_576;  // moov 在尾部时拉取尾部 1MB
+const HEAD_SIZE = 1_048_576; // 拉取文件头部 1MB（覆盖 ~90% 的头部位 moov）
+const TAIL_SIZE = 1_048_576; // moov 在尾部时拉取尾部 1MB
 
 /** 确保获取完整的 moov atom（头部不完整时精确重拉，头部无则尾部搜索） */
-async function getFullMoov(
-    videoUrl: string, headBuf: ArrayBuffer,
-): Promise<ArrayBuffer | null> {
+async function getFullMoov(videoUrl: string, headBuf: ArrayBuffer): Promise<ArrayBuffer | null> {
     const log = createLogger('thumb');
-    const MOOV_SIG = 0x6D6F6F76;
+    const MOOV_SIG = 0x6d6f6f76;
 
     // 先在头部扫描 moov
     const headDv = new DataView(headBuf);
@@ -35,7 +34,10 @@ async function getFullMoov(
         // 不完整，重新精确拉取
         log(`头部 moov 不完整 (需 ${(sz / 1024).toFixed(0)}KB，仅 ${(slicedLen / 1024).toFixed(0)}KB)，重拉…`);
         const exact = await rangeFetch(videoUrl, moovOffset, moovOffset + sz - 1);
-        if (exact) { log('moov 重拉完成'); return exact; }
+        if (exact) {
+            log('moov 重拉完成');
+            return exact;
+        }
         break;
     }
 
@@ -43,13 +45,22 @@ async function getFullMoov(
     log('头部未找到完整 moov，尝试尾部搜索…');
     for (const tailSize of [TAIL_SIZE, TAIL_SIZE * 2, TAIL_SIZE * 4]) {
         const fs = await getFileSize(videoUrl);
-        if (!fs) { log('获取文件大小失败'); return null; }
+        if (!fs) {
+            log('获取文件大小失败');
+            return null;
+        }
         log(`文件总大小: ${(fs / 1024 / 1024).toFixed(1)}MB`);
         const tailStart = Math.max(Math.floor(fs / 2), fs - tailSize);
-        if (tailStart >= fs) { log('文件太小'); break; }
+        if (tailStart >= fs) {
+            log('文件太小');
+            break;
+        }
         log(`拉取尾部 ${tailStart}-${fs - 1}`);
         const tailBuf = await rangeFetch(videoUrl, tailStart, fs - 1);
-        if (!tailBuf) { log('尾部拉取失败'); break; }
+        if (!tailBuf) {
+            log('尾部拉取失败');
+            break;
+        }
 
         const tailDv = new DataView(tailBuf);
         for (let i = 4; i <= tailBuf.byteLength - 4; i++) {
@@ -59,7 +70,10 @@ async function getFullMoov(
             const moovFileOffset = tailStart + i - 4;
             log(`moov: offset=${moovFileOffset}, size=${(sz / 1024 / 1024).toFixed(1)}MB`);
             const exact = await rangeFetch(videoUrl, moovFileOffset, Math.min(moovFileOffset + sz, fs) - 1);
-            if (exact) { log('moov 拉取完成'); return exact; }
+            if (exact) {
+                log('moov 拉取完成');
+                return exact;
+            }
             break;
         }
     }
@@ -78,32 +92,45 @@ async function getFullMoov(
  * ④ 若纯色：用样本索引定位 +30/+60/…帧的字节偏移，按需拉取 2MB 帧数据
  *     → 重新拼装微型 MP4 → 解码 → 再检测，直至找到非纯色帧或耗尽重试
  */
-export async function generateVideoThumbnail(
-    videoUrl: string,
-): Promise<Blob | null> {
+export async function generateVideoThumbnail(videoUrl: string): Promise<Blob | null> {
     const log = createLogger('thumb');
     log(`开始: ${videoUrl.slice(0, 80)}`);
 
     // ── ① 获取完整 moov ──
     log(`拉取头部 0-${HEAD_SIZE - 1}`);
     const headBuf = await rangeFetch(videoUrl, 0, HEAD_SIZE - 1);
-    if (!headBuf) { log('头部拉取失败'); return null; }
+    if (!headBuf) {
+        log('头部拉取失败');
+        return null;
+    }
     log(`头部拉取成功: ${(headBuf.byteLength / 1024).toFixed(1)}KB`);
 
     const moovBuf = await getFullMoov(videoUrl, headBuf);
-    if (!moovBuf) { log('无法获取完整 moov'); return null; }
+    if (!moovBuf) {
+        log('无法获取完整 moov');
+        return null;
+    }
     log(`moov: ${(moovBuf.byteLength / 1024).toFixed(1)}KB`);
 
     // ── ② 构建样本索引 ──
     const stbl = getVideoStbl(moovBuf);
-    if (!stbl) { log('无法获取视频 stbl'); return null; }
+    if (!stbl) {
+        log('无法获取视频 stbl');
+        return null;
+    }
     const index = buildSampleIndex(stbl);
-    if (!index) { log('无法构建样本索引'); return null; }
+    if (!index) {
+        log('无法构建样本索引');
+        return null;
+    }
     log(`样本索引: ${index.totalSamples} samples, ${index.chunkOffsets.length} chunks`);
 
     // ── ③ 解析首帧 ──
     const frameInfo = parseFirstVideoFrame(moovBuf);
-    if (!frameInfo) { log('解析首帧偏移失败'); return null; }
+    if (!frameInfo) {
+        log('解析首帧偏移失败');
+        return null;
+    }
     log(`首帧: offset=${frameInfo.offset}, size=${(frameInfo.size / 1024).toFixed(1)}KB`);
 
     // ── ④ 流式重试：纯色 → 用索引定位后续帧 → 按需渐进拉取 ──
@@ -135,9 +162,7 @@ export async function generateVideoThumbnail(
 
         // 始终从首帧偏移起拉；首帧取最小值，重试加上安全边际
         const byteOffset = exact.offset;
-        const fetchSize = attempt === 0
-            ? FIRST_FETCH_SIZE
-            : Math.max(exact.size, exact.size + SEEK_MARGIN);
+        const fetchSize = attempt === 0 ? FIRST_FETCH_SIZE : Math.max(exact.size, exact.size + SEEK_MARGIN);
 
         // 按需拉取帧数据
         let frameBuf: ArrayBuffer;
@@ -148,7 +173,10 @@ export async function generateVideoThumbnail(
             const end = byteOffset + fetchSize - 1;
             log(`拉取帧数据: ${byteOffset}-${end} (${(fetchSize / 1024 / 1024).toFixed(1)}MB)`);
             const f = await rangeFetch(videoUrl, byteOffset, end);
-            if (!f) { log('帧数据拉取失败'); continue; }
+            if (!f) {
+                log('帧数据拉取失败');
+                continue;
+            }
             frameBuf = f;
         }
         log(`帧数据: ${(frameBuf.byteLength / 1024).toFixed(1)}KB`);
@@ -156,7 +184,10 @@ export async function generateVideoThumbnail(
         // 拼装微型 MP4
         log('拼装微型 MP4...');
         const mp4Blob = buildMiniMp4(headBuf, moovBuf, frameBuf, byteOffset);
-        if (!mp4Blob) { log('拼装失败'); continue; }
+        if (!mp4Blob) {
+            log('拼装失败');
+            continue;
+        }
         log(`微型 MP4: ${(mp4Blob.size / 1024).toFixed(1)}KB`);
 
         // 解码（seek 到目标时间）
@@ -173,9 +204,7 @@ export async function generateVideoThumbnail(
             log(`非纯色 @ ${targetTime.toFixed(1)}s → 缩略图生成成功`);
             return frameBlob;
         }
-        log(attempt === 0
-            ? `首帧纯色`
-            : `+${targetFrame} 帧 (${targetTime.toFixed(1)}s) 仍纯色`);
+        log(attempt === 0 ? `首帧纯色` : `+${targetFrame} 帧 (${targetTime.toFixed(1)}s) 仍纯色`);
     }
 
     // 全部纯色，回退到首帧
@@ -186,13 +215,11 @@ export async function generateVideoThumbnail(
 // ── 辅助函数 ──
 
 /** 带 Range 的 fetch */
-async function rangeFetch(
-    url: string, start: number, end: number,
-): Promise<ArrayBuffer | null> {
+async function rangeFetch(url: string, start: number, end: number): Promise<ArrayBuffer | null> {
     try {
         const expected = end - start + 1;
         const resp = await fetch(url, {
-            headers: { Range: `bytes=${start}-${end}` },
+            headers: { Range: `bytes=${start}-${end}` }
         });
         if (resp.status !== 206) return null;
         const buf = await resp.arrayBuffer();
@@ -257,15 +284,13 @@ async function getFileSize(url: string): Promise<number | null> {
 }
 
 /** 拼装微型 MP4：ftyp + moov(修正stco) + mdat */
-function buildMiniMp4(
-    headBuf: ArrayBuffer,
-    moovBuf: ArrayBuffer,
-    frameBuf: ArrayBuffer,
-    originalFrameOffset: number,
-): Blob | null {
+function buildMiniMp4(headBuf: ArrayBuffer, moovBuf: ArrayBuffer, frameBuf: ArrayBuffer, originalFrameOffset: number): Blob | null {
     // 取 ftyp（前 8 字节起）
     const ftyp = findAtom(headBuf, 'ftyp');
-    if (!ftyp) { createLogger('thumb')('未找到 ftyp'); return null; }
+    if (!ftyp) {
+        createLogger('thumb')('未找到 ftyp');
+        return null;
+    }
 
     // 修正 moov 中的 stco/co64 偏移
     // 新偏移 = ftyp大小 + 修后的moov大小 + mdat头大小(8)
@@ -277,7 +302,7 @@ function buildMiniMp4(
     const mdatHeader = new ArrayBuffer(8);
     const mdatDv = new DataView(mdatHeader);
     mdatDv.setUint32(0, frameBuf.byteLength + 8); // mdat size
-    mdatDv.setUint32(4, 0x6D646174);              // 'mdat'
+    mdatDv.setUint32(4, 0x6d646174); // 'mdat'
 
     return new Blob([ftyp, fixedMoov, mdatHeader, frameBuf], { type: 'video/mp4' });
 }
@@ -287,13 +312,8 @@ function buildMiniMp4(
  *  数据范围：originalOffset ~ originalOffset + dataSize
  *  落在范围内的条目 → 映射到微型 MP4 中的对应位置
  *  范围外的条目     → FAR（解码器越界读取会优雅失败） */
-function fixStco(
-    dv: DataView,
-    originalOffset: number,
-    newOffset: number,
-    dataSize: number,
-): ArrayBuffer {
-    const FAR32 = 0xFFFFFFFF;
+function fixStco(dv: DataView, originalOffset: number, newOffset: number, dataSize: number): ArrayBuffer {
+    const FAR32 = 0xffffffff;
     const FAR64 = BigInt('0xFFFFFFFFFFFFFFFF');
     const dataEnd = originalOffset + dataSize;
 
@@ -303,10 +323,7 @@ function fixStco(
         let pos = start;
         while (pos + 8 <= end) {
             const size = dv.getUint32(pos);
-            const type = String.fromCharCode(
-                dv.getUint8(pos + 4), dv.getUint8(pos + 5),
-                dv.getUint8(pos + 6), dv.getUint8(pos + 7),
-            );
+            const type = String.fromCharCode(dv.getUint8(pos + 4), dv.getUint8(pos + 5), dv.getUint8(pos + 6), dv.getUint8(pos + 7));
             if (size < 8) break;
             if (type === 'stco' || type === 'co64') {
                 const entryCount = dv.getUint32(pos + 12);
@@ -316,15 +333,11 @@ function fixStco(
                     if (entryPos + entrySize > end) break;
                     if (entrySize === 8) {
                         const val = Number(dv.getBigUint64(entryPos));
-                        const mapped = (val >= originalOffset && val < dataEnd)
-                            ? BigInt(newOffset + (val - originalOffset))
-                            : FAR64;
+                        const mapped = val >= originalOffset && val < dataEnd ? BigInt(newOffset + (val - originalOffset)) : FAR64;
                         dv.setBigUint64(entryPos, mapped);
                     } else {
                         const val = dv.getUint32(entryPos);
-                        const mapped = (val >= originalOffset && val < dataEnd)
-                            ? newOffset + (val - originalOffset)
-                            : FAR32;
+                        const mapped = val >= originalOffset && val < dataEnd ? newOffset + (val - originalOffset) : FAR32;
                         dv.setUint32(entryPos, mapped);
                     }
                 }
@@ -357,19 +370,26 @@ async function isNearSolidColor(blob: Blob): Promise<boolean> {
             canvas.width = SAMPLE;
             canvas.height = SAMPLE;
             const ctx = canvas.getContext('2d');
-            if (!ctx) { resolve(false); return; }
+            if (!ctx) {
+                resolve(false);
+                return;
+            }
             ctx.drawImage(img, 0, 0, SAMPLE, SAMPLE);
             const data = ctx.getImageData(0, 0, SAMPLE, SAMPLE).data;
             const N = data.length / 4;
 
             // 计算平均颜色
-            let sr = 0, sg = 0, sb = 0;
+            let sr = 0,
+                sg = 0,
+                sb = 0;
             for (let i = 0; i < data.length; i += 4) {
                 sr += data[i];
                 sg += data[i + 1];
                 sb += data[i + 2];
             }
-            const ar = sr / N, ag = sg / N, ab = sb / N;
+            const ar = sr / N,
+                ag = sg / N,
+                ab = sb / N;
 
             // 阶段 1：亮度预判——近全黑/全白直接视为不可用缩略图
             // 覆盖纯黑屏、纯白屏，以及"黑屏+小水印"等 99% 黑暗画面
@@ -433,12 +453,19 @@ function decodeFrame(blob: Blob, seekTime?: number): Promise<Blob | null> {
             canvas.width = Math.round((video.videoWidth || 1) * scale);
             canvas.height = Math.round((video.videoHeight || 1) * scale);
             const ctx = canvas.getContext('2d');
-            if (!ctx) { finish(null); return; }
+            if (!ctx) {
+                finish(null);
+                return;
+            }
             ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-            canvas.toBlob((b) => {
-                log('canvas 绘制完成');
-                finish(b);
-            }, 'image/webp', 0.5);
+            canvas.toBlob(
+                (b) => {
+                    log('canvas 绘制完成');
+                    finish(b);
+                },
+                'image/webp',
+                0.5
+            );
         };
 
         video.onloadeddata = () => {
@@ -466,7 +493,7 @@ function decodeFrame(blob: Blob, seekTime?: number): Promise<Blob | null> {
 
 /** 缓存键 & SW 路由：/thumb?client=<mediaId> */
 function cacheKey(mediaId: string): string {
-    return `${THUMB_PREFIX}${mediaId}`;
+    return THUMB_PREFIX + mediaId + '&scope=' + (useAuthStore.getState().user?.id || 'guest');
 }
 
 /** 将缩略图存入 SW 缓存 */
@@ -476,8 +503,8 @@ export async function cacheThumbnail(mediaId: string, blob: Blob): Promise<void>
         const response = new Response(blob, {
             headers: {
                 'Content-Type': blob.type || 'image/webp',
-                'Cache-Control': 'public, max-age=31536000',
-            },
+                'Cache-Control': 'public, max-age=31536000'
+            }
         });
         await cache.put(cacheKey(mediaId), response);
     } catch {
@@ -515,7 +542,7 @@ async function tryServerThumbnailBlob(mediaId: string): Promise<Blob | null> {
         const token = localStorage.getItem('mediacenter_auth');
         const res = await fetch(`/api/stream/${mediaId}/thumb`, {
             headers: token ? { Authorization: `Bearer ${token}` } : {},
-            credentials: 'same-origin',
+            credentials: 'same-origin'
         });
         if (!res.ok) return null;
         const type = res.headers.get('content-type') || '';
@@ -532,10 +559,7 @@ async function tryServerThumbnailBlob(mediaId: string): Promise<Blob | null> {
  * 顺序：SW 缓存 → 服务端缩略图（开关开启时）→ 客户端解析生成
  * @returns SW 缓存路由 URL（/thumb?id=<mediaId>）或 null
  */
-export async function obtainThumbnailUrl(
-    mediaId: string,
-    videoUrl: string,
-): Promise<string | null> {
+export async function obtainThumbnailUrl(mediaId: string, videoUrl: string): Promise<string | null> {
     // 1. 尝试缓存
     const cached = await getCachedThumbnailUrl(mediaId);
     if (cached) return cached;

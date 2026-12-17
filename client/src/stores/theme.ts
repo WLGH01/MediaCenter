@@ -6,8 +6,7 @@ export type EffectiveTheme = 'light' | 'dark';
 
 const STORAGE_KEY = STORAGE_PREFIX + 'theme';
 
-const media: MediaQueryList | null =
-    typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: light)') : null;
+const media: MediaQueryList | null = typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: light)') : null;
 
 /** system 时按系统实际偏好解析，否则取显式偏好 */
 export function resolveEffective(pref: ThemePref): EffectiveTheme {
@@ -20,6 +19,7 @@ export function applyTheme(pref: ThemePref) {
     const effective = resolveEffective(pref);
     if (typeof document !== 'undefined') {
         document.documentElement.dataset.theme = effective;
+        document.querySelector('meta[name="theme-color"]')?.setAttribute('content', effective === 'dark' ? '#0d0e11' : '#f7f7f9');
     }
     useThemeStore.setState({ effective });
 }
@@ -31,7 +31,7 @@ export function loadPref(): ThemePref {
     } catch {
         /* */
     }
-    return 'system';
+    return 'dark';
 }
 
 interface ThemeState {
@@ -54,7 +54,7 @@ export const useThemeStore = create<ThemeState>((set) => ({
             /* */
         }
         applyTheme(pref);
-    },
+    }
 }));
 
 applyTheme(initial);

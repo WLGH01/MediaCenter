@@ -7,7 +7,7 @@ import config from '../config';
 import { ensureUploadDir } from '../utils/storage';
 
 // 确保上传目录存在
-ensureUploadDir();
+if (!process.argv.includes('--migrate-only')) ensureUploadDir();
 
 // 配置 multer 存储
 const storage = multer.diskStorage({

@@ -1,75 +1,80 @@
 #!/bin/sh
-set -e
+set -eu
 
-# 如果没有配置 PGDATA，使用默认位置
-if [ -z "$PGDATA" ]; then
-  export PGDATA="/var/lib/postgresql/data"
-fi
+export UPLOAD_DIR="${UPLOAD_DIR:-/app/uploads}"
+export PGDATA="${PGDATA:-/var/lib/postgresql/data}"
+command -v pg_dump >/dev/null
+command -v pg_restore >/dev/null
+fail() { echo "[MediaCenter] $*" >&2; exit 1; }
+case "${MC_DB_MODE:-embedded}" in
+  external)
+    if [ -z "${DATABASE_URL:-}" ] && [ "${MC_COMPOSE_DB:-}" = true ]; then
+      DATABASE_URL="$(node -e 'console.log("postgres://mediacenter:"+encodeURIComponent(process.env.POSTGRES_PASSWORD)+"@db:5432/mediacenter")')"
+      export DATABASE_URL
+    fi
+    : "${DATABASE_URL:?external mode needs DATABASE_URL}"
+    : "${MC_BACKUP_DIR:?external mode needs a mounted MC_BACKUP_DIR}"
+    [ "$(id -u)" != 0 ] || fail "Start external mode as uid 10001"
+    [ -w "$MC_BACKUP_DIR" ] && [ -w "$UPLOAD_DIR" ] || fail "Uploads and backups must be writable"
+    umask 077
+    node index.js --migrate-only
+    umask 022
+    exec node index.js
+    ;;
+  embedded) ;;
+  *) fail "Unknown MC_DB_MODE" ;;
+esac
 
-# 确保 Unix socket 锁文件目录存在且 postgres 用户有写入权限
-mkdir -p /run/postgresql
-chown -R postgres:postgres /run/postgresql
-
-# 初始化 PostgreSQL 数据库目录
+export POSTGRES_USER="${POSTGRES_USER:-mediacenter}"
+export POSTGRES_DB="${POSTGRES_DB:-mediacenter}"
+export POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-change-me}"
+export MC_BACKUP_DIR="$PGDATA/backups"
+DATABASE_URL="$(node -e '
+const { POSTGRES_USER: user, POSTGRES_PASSWORD: password, POSTGRES_DB: db } = process.env;
+if (![user,db].every(s => /^[a-zA-Z_][a-zA-Z0-9_-]{0,62}$/.test(s))) throw Error("Invalid database name or role")
+console.log("postgres://"+encodeURIComponent(user)+":"+encodeURIComponent(password)+"@127.0.0.1:5432/"+db)
+')"
+export DATABASE_URL
+[ -n "$DATABASE_URL" ] || fail "Invalid database configuration"
+mkdir -p /run/postgresql "$PGDATA"
+chown postgres:postgres /run/postgresql
 if [ ! -s "$PGDATA/PG_VERSION" ]; then
-  echo "[PostgreSQL] 初始化数据库目录于 $PGDATA..."
-  mkdir -p "$PGDATA"
-  # 修改权限，因为 postgres 守护进程必须由 postgres 用户运行
-  chown -R postgres:postgres "$PGDATA"
-  
-  # 以 postgres 用户身份运行 initdb
-  su-exec postgres initdb -D "$PGDATA"
-  
-  # 配置允许本地连接
-  echo "host all all all md5" >> "$PGDATA/pg_hba.conf"
-  echo "listen_addresses = '*'" >> "$PGDATA/postgresql.conf"
+  [ -z "$(ls -A "$PGDATA")" ] || fail "Nonempty data directory missing PG_VERSION"
+  chown postgres:postgres "$PGDATA"
+  su-exec postgres initdb -D "$PGDATA" --auth-local=trust --auth-host=scram-sha-256
+  touch "$PGDATA/.mc-initializing"
 fi
+major=$(pg_ctl --version | sed -n 's/.* \([0-9][0-9]*\)\..*/\1/p')
+[ "$(cat "$PGDATA/PG_VERSION")" = "$major" ] || fail "PostgreSQL major version mismatch. Use matching binaries and migrate via dump/restore."
 
-# 如果存在残留的 postmaster.pid（上次异常退出遗留），在启动前清理
-if [ -f "$PGDATA/postmaster.pid" ]; then
-  echo "[PostgreSQL] 清理残留锁文件 postmaster.pid..."
-  rm -f "$PGDATA/postmaster.pid"
+# Never remove a live postmaster.pid or change ownership recursively on an existing cluster.
+su-exec postgres pg_ctl -D "$PGDATA" -o "-c listen_addresses=127.0.0.1" -w start
+stop_db() { su-exec postgres pg_ctl -D "$PGDATA" -m fast -w stop; }
+trap stop_db EXIT
+if [ -f "$PGDATA/.mc-initializing" ]; then
+  su-exec postgres psql -X -v ON_ERROR_STOP=1 -d postgres <<'SQL'
+\getenv role POSTGRES_USER
+\getenv db POSTGRES_DB
+\getenv pwd POSTGRES_PASSWORD
+SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'role', :'pwd')
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname=:'role') \gexec
+SELECT format('CREATE DATABASE %I OWNER %I', :'db', :'role')
+WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname=:'db') \gexec
+SQL
+  su-exec postgres psql -X -v ON_ERROR_STOP=1 -d "$POSTGRES_DB" -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS vector;'
+  rm "$PGDATA/.mc-initializing"
 fi
-
-# 检查数据目录主版本与镜像内 PostgreSQL 主版本是否一致
-if [ -s "$PGDATA/PG_VERSION" ]; then
-  DATA_PG_VER=$(tr -d '[:space:]' < "$PGDATA/PG_VERSION")
-  BIN_PG_VER=$(pg_ctl --version | sed -n 's/.* \([0-9][0-9]*\)\..*/\1/p')
-  if [ -n "$DATA_PG_VER" ] && [ -n "$BIN_PG_VER" ] && [ "$DATA_PG_VER" != "$BIN_PG_VER" ]; then
-    echo "[PostgreSQL] 错误: 数据目录版本为 PostgreSQL $DATA_PG_VER，但当前容器内置版本为 PostgreSQL $BIN_PG_VER。" >&2
-    echo "[PostgreSQL] 请勿直接跨大版本启动，请使用对应 PG $DATA_PG_VER 的镜像或先备份迁移数据。" >&2
-    exit 1
-  fi
+# Existing data must already have the configured database. Do not create a replacement.
+export MC_DB_MODE=embedded
+umask 077
+su-exec postgres node index.js --migrate-only
+umask 022
+mkdir -p "$UPLOAD_DIR"
+if [ "$UPLOAD_DIR" = /app/uploads ]; then
+  chown mediacenter:mediacenter "$UPLOAD_DIR"
 fi
-
-# 启动 PostgreSQL 后台运行
-echo "[PostgreSQL] 启动数据库服务..."
-chown -R postgres:postgres "$PGDATA"
-su-exec postgres pg_ctl -D "$PGDATA" -o "-c listen_addresses='*'" -w start
-
-# 默认内置数据库连接配置
-POSTGRES_USER=${POSTGRES_USER:-mediacenter}
-POSTGRES_DB=${POSTGRES_DB:-mediacenter}
-POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-change-me}
-
-# 检查/创建默认的用户和数据库
-echo "[PostgreSQL] 检查或创建默认数据库和用户..."
-# 以 postgres 超级用户身份执行 SQL
-su-exec postgres psql -U postgres -d postgres -c "SELECT 1 FROM pg_roles WHERE rolname='$POSTGRES_USER'" | grep -q 1 || \
-  su-exec postgres psql -U postgres -d postgres -c "CREATE USER $POSTGRES_USER WITH PASSWORD '$POSTGRES_PASSWORD' SUPERUSER;"
-
-su-exec postgres psql -U postgres -d postgres -c "SELECT 1 FROM pg_database WHERE datname='$POSTGRES_DB'" | grep -q 1 || \
-  su-exec postgres psql -U postgres -d postgres -c "CREATE DATABASE $POSTGRES_DB OWNER $POSTGRES_USER;"
-
-# 强制设置应用所需的 DATABASE_URL（连接本地内置的 PostgreSQL 数据库）
-export DATABASE_URL="postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:5432/${POSTGRES_DB}"
-echo "[Config] 已配置数据库连接为: postgres://${POSTGRES_USER}:****@127.0.0.1:5432/${POSTGRES_DB}"
-
-# 启动主应用 MediaCenter (以非 root 用户 mediacenter 运行)
-echo "[MediaCenter] 启动媒体中心服务..."
-# 确保上传目录有正确的权限
-mkdir -p /app/uploads
-chown -R mediacenter:mediacenter /app/uploads
-
-# 转移到 mediacenter 用户执行应用
-exec su-exec mediacenter node index.js
+su-exec mediacenter test -w "$UPLOAD_DIR" || fail "UPLOAD_DIR must be writable by uid 10001"
+su-exec mediacenter node index.js &
+app=$!
+trap 'kill -TERM "$app" 2>/dev/null || true; wait "$app" || true; exit 0' TERM INT
+wait "$app"

@@ -1,3 +1,4 @@
+import { usePrefs } from '../../cinema';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -27,6 +28,7 @@ export default function CommandPalette() {
     const isAdmin = useAuthStore((s) => s.isAdmin);
     const themePref = useThemeStore((s) => s.pref);
     const setThemePref = useThemeStore((s) => s.setPref);
+    const mixed = usePrefs((s) => s.mixed);
     const historyItems = usePlaybackHistory((s) => s.items);
 
     const [open, setOpen] = useState(false);
@@ -90,7 +92,7 @@ export default function CommandPalette() {
         let cancelled = false;
         setLoading(true);
         const timer = window.setTimeout(() => {
-            Api.listMedia({ search: q, limit: 8 })
+            Api.listMedia({ search: q, limit: 8, type: mixed ? undefined : 'video', activeOnly: true })
                 .then((res) => {
                     if (!cancelled) {
                         setResults(res.items || []);
@@ -108,12 +110,12 @@ export default function CommandPalette() {
             cancelled = true;
             window.clearTimeout(timer);
         };
-    }, [query, open]);
+    }, [query, open, mixed]);
 
     const actions = useMemo<CommandAction[]>(() => {
         const list: CommandAction[] = [
             { id: 'nav-home', icon: '🏠', label: t('nav.home'), hint: '/', run: () => navigate('/') },
-            { id: 'nav-lib', icon: '🎬', label: t('nav.mediaLib'), hint: '/library', run: () => navigate('/library') },
+            { id: 'nav-lib', icon: '🎬', label: t('nav.mediaLib'), hint: '/library', run: () => navigate('/library') }
         ];
         if (isLoggedIn) {
             list.push(
@@ -130,14 +132,14 @@ export default function CommandPalette() {
             id: 'toggle-theme',
             icon: nextTheme === 'light' ? '☀️' : nextTheme === 'dark' ? '🌙' : '🖥️',
             label: `${t('theme.label')}: ${t(`theme.${nextTheme}`)}`,
-            run: () => setThemePref(nextTheme),
+            run: () => setThemePref(nextTheme)
         });
         const nextLang = i18n.language === 'zh-CN' ? 'en-US' : 'zh-CN';
         list.push({
             id: 'toggle-lang',
             icon: '🌐',
             label: `${t('profile.language')}: ${nextLang === 'zh-CN' ? '简体中文' : 'English'}`,
-            run: () => void changeLanguage(nextLang),
+            run: () => void changeLanguage(nextLang)
         });
         return list;
     }, [t, navigate, isLoggedIn, isAdmin, themePref, setThemePref, i18n.language]);
@@ -145,13 +147,20 @@ export default function CommandPalette() {
     const qLower = query.trim().toLowerCase();
     const filteredActions = useMemo(() => {
         if (!qLower) return actions;
-        return actions.filter((a) => a.label.toLowerCase().includes(qLower) || (a.hint || '').toLowerCase().includes(qLower));
-    }, [actions, qLower]);
+        const q = encodeURIComponent(query.trim());
+        return [
+            ['media', '▶', t('nav.mediaLib'), '/library?sort=relevance:desc&search='],
+            ['authors', '◎', t('nav.authors'), '/library?index=authors&q='],
+            ['tags', '#', t('nav.tags'), '/library?index=tags&q=']
+        ]
+            .map(([id, icon, label, path]) => ({ id, icon, label: label + ' · ' + query, hint: '↵', run: () => navigate(path + q) }))
+            .concat(actions.filter((a) => a.label.toLowerCase().includes(qLower)).map((a) => ({ ...a, hint: a.hint || '' })));
+    }, [actions, qLower, query, t, navigate]);
 
     const recentSlice = useMemo(() => {
         if (qLower) return [];
-        return historyItems.slice(0, 5);
-    }, [historyItems, qLower]);
+        return historyItems.filter((m) => mixed || m.mimeType.startsWith('video/')).slice(0, 5);
+    }, [historyItems, qLower, mixed]);
 
     const flatItems = useMemo(() => {
         const items: { key: string; onSelect: () => void }[] = [];
@@ -221,9 +230,7 @@ export default function CommandPalette() {
                 <div className="cmd-body">
                     {query.trim() && (
                         <div>
-                            <div className="cmd-section-title">
-                                {loading ? t('common.loading') : t('cmd.mediaResults')}
-                            </div>
+                            <div className="cmd-section-title">{loading ? t('common.loading') : t('cmd.mediaResults')}</div>
                             {!loading && results.length === 0 ? (
                                 <button
                                     type="button"
@@ -281,9 +288,7 @@ export default function CommandPalette() {
                                     >
                                         <span>{getMediaIcon(h.mimeType)}</span>
                                         <span className="cmd-item-title">{h.title}</span>
-                                        <span className="cmd-item-sub">
-                                            {h.currentTime >= 5 ? formatDuration(h.currentTime) : t('cmd.viewed')}
-                                        </span>
+                                        <span className="cmd-item-sub">{h.currentTime >= 5 ? formatDuration(h.currentTime) : t('cmd.viewed')}</span>
                                     </button>
                                 );
                             })}

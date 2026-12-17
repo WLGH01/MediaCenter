@@ -10,7 +10,7 @@ export const serverEvents = new EventEmitter();
 serverEvents.setMaxListeners(0);
 
 /** 允许通过 SSE 对外推送的事件名（新增事件需同步加入） */
-export const PUSH_EVENTS = ['media.updated'] as const;
+export const PUSH_EVENTS = ['media.updated','job.progress'] as const;
 
 /** SSE 连接的用户身份（与 req.user 一致） */
 export interface SseUser {

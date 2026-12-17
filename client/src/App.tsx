@@ -1,3 +1,4 @@
+import { useAuthStore } from './stores/auth';
 import { Suspense, useCallback, useEffect, useRef } from 'react';
 import { Outlet, ScrollRestoration, useLocation, useNavigationType } from 'react-router-dom';
 import { Toaster, toast, useSonner } from 'sonner';
@@ -5,9 +6,10 @@ import Navbar from './components/layout/Navbar';
 import CommandPalette from './components/layout/CommandPalette';
 import ConfirmDialog from './components/feedback/ConfirmDialog';
 import LoadingState from './components/feedback/LoadingState';
-import ThemeToggle from './components/theme/ThemeToggle';
+
 import { TOAST_GAP } from './config';
 import './styles/index.css';
+import './styles/cinema.css';
 
 /**
  * ScrollRestoration 补丁：处理懒加载/异步数据页面的 POP 恢复
@@ -64,6 +66,7 @@ function ScrollRestoreRetry() {
 }
 
 export default function App() {
+    const { ready, user } = useAuthStore();
     const { toasts } = useSonner();
     const toastsRef = useRef(toasts);
     toastsRef.current = toasts;
@@ -78,7 +81,7 @@ export default function App() {
     }, []);
 
     return (
-        <div>
+        <div className="cinema">
             {/* 官方滚动恢复：按 pathname+search 保存/恢复（PUSH 回顶，POP 恢复），替换自制 popstate+sessionStorage 方案 */}
             <ScrollRestoration getKey={(location) => location.pathname + location.search} />
             {/* 懒加载内容高度不足时的 POP 恢复补丁 */}
@@ -86,7 +89,7 @@ export default function App() {
             <Navbar />
             <CommandPalette />
             <ConfirmDialog />
-            <ThemeToggle />
+
             <div onClick={handleToastClick}>
                 <Toaster
                     position="top-right"
@@ -105,9 +108,7 @@ export default function App() {
             </div>
             <div className="container">
                 {/* 懒加载页面加载期间的统一 fallback */}
-                <Suspense fallback={<LoadingState />}>
-                    <Outlet />
-                </Suspense>
+                <Suspense fallback={<LoadingState />}>{ready ? <Outlet key={user?.id ?? 'guest'} /> : <LoadingState />}</Suspense>
             </div>
         </div>
     );

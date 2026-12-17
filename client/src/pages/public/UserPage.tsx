@@ -1,3 +1,4 @@
+import {usePrefs} from '../../cinema'
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -23,6 +24,7 @@ export default function UserPage() {
     const { t } = useTranslation();
     const navigate = useNavigate();
     const currentUser = useAuthStore((s) => s.user);
+    const mixed=usePrefs(s=>s.mixed)
     const [page, setPage] = useState(1);
 
     const { data, isError } = useQuery({
@@ -32,9 +34,9 @@ export default function UserPage() {
     });
 
     const { data: mediaList, isFetching } = useQuery({
-        queryKey: ['public-user-media', id, page],
+        queryKey: ['public-user-media', id, page,mixed],
         queryFn: () =>
-            Api.listMedia({
+            Api.listMedia({ type:mixed?undefined:'video', activeOnly:true,
                 uploaderId: id,
                 page,
                 limit: PAGE_SIZE,
@@ -102,7 +104,7 @@ export default function UserPage() {
                 </div>
             </div>
 
-            {stats && (
+            {mixed&&stats && (
                 <div className="card section-card">
                     <div className="card-header">
                         <h2>{t('user.mediaStats')}</h2>
