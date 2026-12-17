@@ -207,10 +207,14 @@ try {
         await page.keyboard.press('Escape');
         await page.waitForSelector('.rail');
         await page.locator('video').hover();
+        // Keep the playhead inside the cue while the remote track loads.
+        await page.locator('video').evaluate((v) => {
+            v.pause();
+            v.currentTime = 15;
+        });
+        await page.waitForFunction(() => !document.querySelector('video')?.seeking);
         await page.locator('button.vjs-subs-caps-button').hover();
-        await page.locator('.vjs-subs-caps-button li').last().click();
-        await page.locator('video').evaluate((v) => (v.currentTime = 15));
-        await wait(700);
+        await page.locator('.vjs-subs-caps-button li').filter({ hasText: 'SRT' }).click();
         await page.locator('.vjs-text-track-display').getByText('字幕测试').first().waitFor();
         await shot('subtitle');
         await page.locator('video').evaluate((v) => {

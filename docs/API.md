@@ -1,6 +1,37 @@
 # MediaCenter API 文档（详细版）
 
-> 本文档基于当前代码（`src/routes/*` + `src/controllers/*`）逐接口整理，覆盖全部已注册路由。
+> 本文档基于当前代码（`src/routes/*` + `src/controllers/*`）整理常用接口与兼容约定。
+
+## 兼容性与新增接口
+
+旧客户端可继续使用原有 JWT、静态 API_TOKEN 及数据库令牌。下表相对路径均以 `/api` 开头。原 50 条路由清单见 [重构计划](../REFACTOR_PLAN.md)，路由检查见 `tests/contracts.mjs`，请求及核心字段回归见 `tests/integration.mjs`。客户端应容忍新增字段。
+
+| 方法与路径 | 参数及行为 |
+| --- | --- |
+| GET /version | 返回 `version`，读取 APP_VERSION，缺省为 1.0.0。用于连通性检查。 |
+| POST /auth/login | 可选 `deviceName`。省略时沿用原登录。设备会话默认 90 天，刷新后滚动延期，由 TV_SESSION_DAYS 配置。 |
+| GET /auth/devices | 当前用户的 `devices`，含 id、name、last_active、expires_at。 |
+| DELETE /auth/devices/:id | 撤销本人设备，返回 `revoked`。 |
+| GET /media/:id/progress | 本人的 `item`，无进度时可为空。 |
+| PUT /media/:id/progress | JSON 必填 `positionSec`，可选正数 `durationSec`、布尔 `completed`、UUID `sessionId`、非负整数 `revision`。复用响应的 sessionId 和 revision。409 时重新读取并解决冲突。 |
+| GET /me/history、GET /me/continue | 登录后读取观看历史或未完成进度。`limit` 默认 30，范围 1–100。`items` 含 media_id、position_sec、duration_sec 等。 |
+| GET /collections、POST /collections | 登录后列出本人的 collections，或提交必填 name 和可选 description、kind 创建合集。 |
+| PUT /collections/:id、DELETE /collections/:id | 修改本人的合集名称或描述，或删除合集。 |
+| GET /collections/:id/media、POST /collections/:id/media | 查看合集成员，或提交 mediaIds 数组批量添加。 |
+| DELETE /collections/:id/media/:mediaId | 从合集移除指定成员。 |
+| GET /media/:id/collections | 查询当前用户收藏该媒体的 collectionIds。 |
+| PUT /collections/:id/order | 本人合集，`{"mediaIds":["…"]}` 提交完整顺序，1–5000 项。GET /collections/:id/media 使用 `sortBy=position`。 |
+| GET /collections/:id/next | 必填 `mediaId`，返回 `nextId` 与 `hasNext`，仅统计可见视频。 |
+| GET /media/:id/subtitles | 遵循媒体权限，返回 `tracks`，每项含 id、language、format、url。 |
+| GET /stream/:id/subtitles/:trackId | 使用上一步返回的完整签名 URL，可追加 `&format=vtt`。签名过期重新请求列表。 |
+| POST /admin/jobs | 管理员提交任务，返回 202。`kind` 为 scan 时给出受管目录 path，probe、thumbnail、sprite、transcode 需要 mediaId，embedding 可选 mediaId，duplicates 无额外参数。 |
+| GET /admin/jobs/:id | 管理员查询本人任务。可同时订阅 `/api/events` 的 `job.progress`。 |
+
+媒体列表支持 `minHeight`、`maxHeight`、`minDuration`、`maxDuration`（秒）、`sortBy=progress`、`sortBy=publishedAt`。关键词混合检索使用 `search` 和 `hybrid=true`。作者与标签列表加 `type=video` 仅统计可见视频。组合表达式里的 `&` 和 `|` 应作为参数值进行 URL 编码。
+
+TV 客户端登录后原子保存 token 与 refreshToken，单次 401 只刷新一次。刷新会轮换令牌，并发请求应等待刷新完成再重放。网络异常保留会话。签名播放地址过期使用 `GET /media/:id/stream-token` 重取。服务地址和密钥不要写入公共日志。
+
+创建合集时可选 `kind` 为 `favorite`、`series` 或 `playlist`，缺省保持收藏夹行为。提交排序时遇到 409 应重新获取成员列表。
 
 ## 目录
 
@@ -37,7 +68,7 @@
 
 | 方式 | Header / 参数 | 说明 |
 |---|---|---|
-| **JWT 登录令牌** | `Authorization: Bearer <token>` | `POST /auth/login` 获取；有效期 **7 天**；过期后 30 天内可 `POST /auth/refresh` 续期 |
+| **JWT 登录令牌** | `Authorization: Bearer <token>` | `POST /auth/login` 获取；有效期 **7 天**；普通会话在刷新令牌有效期内可 `POST /auth/refresh` 续期 |
 | **静态 API 令牌** | `Authorization: Bearer <token>` | 环境变量 `API_TOKEN`，或**管理面板生成**（存数据库）；永不过期，角色为 `admin` |
 | **签名 URL** | URL query：`?expires=&uid=&purpose=&role=&sig=` | 流媒体/下载专用；`<video>` 标签无法带 Header 时使用 |
 
@@ -57,7 +88,7 @@
 | Token | 有效期 | 获取/续期 |
 |---|---|---|
 | Access Token | 7 天 | `POST /auth/login`、`POST /auth/refresh` |
-| Refresh Token | 30 天 | `POST /auth/login`；登出/改密后全部失效 |
+| Refresh Token | 普通会话 30 天，命名设备默认 90 天 | `POST /auth/login`；刷新成功后令牌轮换，登出/改密后全部失效 |
 
 ---
 

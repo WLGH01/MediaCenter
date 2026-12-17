@@ -4,7 +4,7 @@
 >
 > 本仓库用于个人学习、家庭服务器和私有部署场景，保留原项目的核心媒体中心能力，并在此基础上进行界面美化、安全配置、Docker 部署和文档整理。
 >
-> **Node.js 24 · Express 5 · React · PostgreSQL 16 · Drizzle ORM · ffmpeg · PWA**
+> **Node.js 24 · Express 5 · React · PostgreSQL 16（Compose）/ 18（单容器） · Drizzle ORM · ffmpeg · PWA**
 
 [![Node.js](https://img.shields.io/badge/Node.js-24%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%2B-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
@@ -16,7 +16,7 @@
 - **上游项目**：[dawn-lc/MediaCenter](https://github.com/dawn-lc/MediaCenter)
 - **当前项目**：[WLGH01/MediaCenter](https://github.com/WLGH01/MediaCenter)
 - **项目性质**：基于上游项目的个人自用修改版，非官方发行版
-- **修改重点**：前端视觉重构、安全配置收紧、Docker Compose 部署、API 文档和 README 整理
+- **修改重点**：视频媒体库、TV 遥控器体验、设备会话、迁移备份与容器验证
 - **使用范围**：个人、学习、家庭服务器及私有部署
 
 本仓库不代表上游项目的官方立场。使用、分发和商业用途请同时遵守上游项目及本仓库所附许可证要求。
@@ -48,7 +48,7 @@
 - Helmet 安全响应头、CSP、限流和请求体大小限制
 - 默认同源 CORS，跨域需显式白名单
 - 管理面板支持用户、标签、作者、扫描和数据库维护
-- Docker 非 root、只读根文件系统、丢弃 capabilities
+- Node 应用以非 root 用户运行，Compose 应用额外启用只读根文件系统并丢弃 capabilities
 
 ### PWA、TV 与主题
 
@@ -60,7 +60,7 @@
 
 ## 🖼️ 页面预览
 
-首页提供媒体统计、最近上传和快捷入口；媒体库支持搜索、筛选、排序和分页；播放器页面提供媒体详情、播放控制和下载操作。
+首页展示继续观看、最近入库和推荐。媒体库整合作者、标签与多条件检索，统计信息移至管理中心。播放页支持剧院模式、字幕、跨设备续播和合集连播。
 
 ## 🚀 快速开始
 
@@ -75,8 +75,8 @@
 ```bash
 npm install
 cd client && npm install && cd ..
-cp .env.example .env
-# 编辑 .env，填写数据库和管理员配置
+test -f .env || cp .env.example .env
+# 设置 DATABASE_URL、管理员、JWT_SECRET 和可写 UPLOAD_DIR。升级存量库还需 MC_BACKUP_DIR 和 pg_dump/pg_restore。
 npm run build
 npm start
 ```
@@ -95,14 +95,14 @@ npm run dev
 
 ### 方式一：All-in-One 镜像（内置 PostgreSQL，无需额外数据库）
 
-本项目已打包为 **All-in-One 镜像**（内置 PostgreSQL + pgvector + pg_trgm + ffmpeg），一条命令即可启动：
+本项目已打包为 **All-in-One 镜像**（内置 PostgreSQL + pgvector + pg_trgm + ffmpeg），以下示例仅供全新安装。请先生成并妥善保存固定的 JWT_SECRET，重建或升级时沿用原密钥、密码和挂载路径。
 
 ```bash
 docker run -d --name mediacenter \
   -e ADMIN_USERNAME=admin \
   -e ADMIN_PASSWORD='替换为强密码' \
   -e POSTGRES_PASSWORD='替换为数据库密码' \
-  -e JWT_SECRET='openssl rand -hex 32' \
+  -e JWT_SECRET="${JWT_SECRET:?请先设置并保存 JWT_SECRET}" \
   -p 3000:3000 \
   -v /your/media/library:/media \
   -v /your/uploads:/app/uploads \
@@ -114,47 +114,34 @@ docker run -d --name mediacenter \
 - `/app/uploads`：网页上传的文件目录
 - `/var/lib/postgresql/data`：内置 PostgreSQL 数据持久化
 
-### 方式二：Compose（应用 + 独立 PostgreSQL）
+### 方式二：Compose 与外置 PostgreSQL 16
+
+请先阅读 [升级及恢复手册](docs/DEPLOYMENT.md)。Compose 使用 pgvector/pgvector:pg16、原 pgdata 卷和独立 backups 卷。容器内 Node 以 UID 10001 运行，根文件系统只读。MEDIA_DIR 仍映射 /app/uploads。先确认专用目录可由 UID 10001 写入。旧库不能切换到其他空卷或直接挂到 PG18。
 
 ```bash
-cp .env.example .env
-# 生产环境必须修改所有 replace/change-me 占位值
-docker compose up -d --build
+# 仅新环境复制，保留已有 .env
+test -f .env || cp .env.example .env
+# 设置密钥和密码，确认 MEDIA_DIR 和项目名
+docker compose config --quiet
+# 仅确认是全新空库时允许第一次初始化
+MC_ALLOW_EMPTY_DB=true docker compose up -d --build
+# 检查服务就绪后移除一次性开关
+docker compose up -d --no-deps --force-recreate app
 ```
 
-默认服务：
+### GitHub Actions
 
-| 服务 | 地址 | 说明 |
-| --- | --- | --- |
-| MediaCenter | `http://localhost:3000` | Web 与 API |
-| PostgreSQL | Compose 内部 | 不建议直接暴露到公网 |
+两个工作流仅支持手动触发，默认只验证。推送 main 不发布镜像，也不会创建 Release。
 
-Compose 会自动完成 PostgreSQL 健康检查，并持久化数据库数据。媒体目录由 `MEDIA_DIR` 映射到容器 `/app/uploads`。
-
-### ⚡ 自动构建（GitHub Actions）
-
-仓库已配置 GitHub Actions 工作流（[`.github/workflows/docker-build.yml`](.github/workflows/docker-build.yml)）：
-
-- **每次 push 到 `main` 分支**，自动构建 推送到 GitHub Container Registry
-- 也可在仓库 **Actions** 页面手动触发（`workflow_dispatch`）
-- **无需再手动构建镜像**；部署端拉取新镜像重启即可
-
-```bash
-git add .
-git commit -m "update"
-git push
-```
-
-### 🖥️ Unraid 部署
-
-1. 将 [`mediacenter.xml`](mediacenter.xml) 放到 Unraid 的 `/boot/config/plugins/dockerMan/templates-user/` 目录
-2. Unraid 的 Docker 页面 → **Add Container** → 选择 **MediaCenter** 模板
-3. 按需配置端口、路径映射和环境变量，应用即可
+- [Docker](.github/workflows/docker-build.yml) 用 Buildx 构建候选镜像，在 GitHub 托管的临时环境中验证 Unraid 模板、内置 PG18、外置 PG16、备份恢复、Range 播放和 API 回归。只有在 main 手动选择 publish 且验证成功后，才会推送已验证的镜像至 GHCR latest。
+- [Android TV](.github/workflows/android-build.yml) 使用 JDK 17 和 Gradle 8.10.2，保留 MediaCenter-TV-debug 下载，额外构建 Release、临时签名并运行 Compose 测试。正式签名与发布条件见手册。
+- [Web 与 PWA](docs/PHASE2.md) 和 TV 默认展示视频，旧媒体记录保留。TV 输入服务根地址，保留端口，不追加 /api。优先使用受信任的 HTTPS。
+- [MCP 接入](docs/MCP.md) 默认关闭，与旧 REST 客户端独立。
 
 ### 生产部署建议
 
 1. 使用反向代理提供 HTTPS。
-2. 修改 `JWT_SECRET`、`ADMIN_PASSWORD`、`POSTGRES_PASSWORD`。
+2. 新装时设置强随机值，升级时保留原有 `JWT_SECRET`、`ADMIN_PASSWORD`、`POSTGRES_PASSWORD`。
 3. `API_TOKEN` 只提供给可信服务端，不要写入前端代码。
 4. 默认保持同源部署；确需跨域时配置 `CORS_ORIGIN` 白名单。
 5. `UPLOAD_DIR` / `MEDIA_DIR` 只挂载专用媒体目录。
@@ -167,7 +154,7 @@ git push
 | 变量 | 说明 |
 | --- | --- |
 | `JWT_SECRET` | JWT 签名密钥，建议使用 `openssl rand -hex 32` 生成 |
-| `DATABASE_URL` | PostgreSQL 连接字符串 |
+| `DATABASE_URL` | 独立运行时的 PostgreSQL 连接字符串。内置模式自动构造，Compose 默认根据数据库密码生成。 |
 | `ADMIN_USERNAME` | 初始管理员用户名 |
 | `ADMIN_PASSWORD` | 初始管理员密码 |
 | `UPLOAD_DIR` | 应用内媒体目录 |
@@ -176,6 +163,9 @@ git push
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
+| `MC_DB_MODE` | `embedded` | 镜像内置 PG18。Compose 显式使用 external |
+| `MC_BACKUP_DIR` | 内置 PGDATA/backups | 外置模式指定独立持久化备份目录 |
+| `TV_SESSION_DAYS` | `90` | 设备续期窗口 |
 | `PORT` | `3000` | HTTP 监听端口 |
 | `API_TOKEN` | 未启用 | 静态服务端 API Token |
 | `CORS_ORIGIN` | 同源 | 逗号分隔的跨域白名单 |

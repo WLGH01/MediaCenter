@@ -57,3 +57,9 @@ try {
 - 整理工具包括 update_media_metadata、manage_media_tags、merge_or_rename_tags、merge_or_rename_authors 和 manage_collections。合并会将关联转移到目标并移除来源分类记录。使用 name 重命名或 targetId 合并，二选一。移除合集成员保留媒体文件。
 - trigger_directory_scan 限制在 MC_SCAN_ROOT（默认 /media）内。rebuild_embeddings 支持按 mediaId 或全库提交。get_job_status 查询本服务账户的任务。写调用记录请求 ID、服务账户、目标 ID、操作名、时间和结果。无媒体物理删除、清库或任意命令工具。
 - 资源为 media://stats、media://taxonomies、media://recent。完整参数类型通过 tools/list 获取。联调用例在 tests/integration.mjs，使用本地临时数据库和官方客户端，未连接真实媒体库。
+
+## 容器接入与升级验证
+
+Unraid 模板无新增必填项。需要 MCP 时额外传入 MCP_ENABLED 和独立 MCP_TOKEN，在反向代理中保留 /mcp 的 POST 请求及 Authorization 请求头。Compose 使用 .env，修改后须重建应用容器才会生效。MC_SCAN_ROOT 应对应实际挂载且可读的目录；默认 Compose 未挂载 /media 时，需先单独配置扫描根目录。上传目录和数据库备份目录不能作为通用扫描根目录。
+
+验收顺序为 initialize、tools/list、resources/list，再调用 get_library_stats。仅在一次性环境执行写入、合并和扫描测试。停用时将 MCP_ENABLED 改为 false 并重建应用容器，保留原 REST 认证配置。MCP 的 /mcp 与 /api 路径独立，旧客户端无需配置 MCP。
