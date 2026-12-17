@@ -66,7 +66,7 @@ fun AuthorPickerDialog(
         Box(
             modifier = Modifier
                 .fillMaxWidth(0.72f)
-                .background(Color(0xFF1E1E2E), RoundedCornerShape(16.dp))
+                .background(Color(0xFF1C2430), RoundedCornerShape(16.dp))
                 .border(1.dp, Color(0xFF45475A), RoundedCornerShape(16.dp))
                 .padding(24.dp)
         ) {
@@ -100,7 +100,7 @@ fun AuthorPickerDialog(
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = Color.White,
                         unfocusedTextColor = Color(0xFFCDD6F4),
-                        focusedBorderColor = Color(0xFF89B4FA),
+                        focusedBorderColor = Color(0xFFFFCC70),
                         unfocusedBorderColor = Color(0xFF45475A)
                     ),
                     modifier = Modifier
@@ -124,7 +124,7 @@ fun AuthorPickerDialog(
                         columns = GridCells.Adaptive(minSize = 170.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.height(280.dp)
+                        modifier = Modifier.weight(1f,fill=false)
                     ) {
                         items(filtered, key = { it.id }) { author ->
                             val checked = selectedAuthorId == author.id
@@ -160,9 +160,9 @@ fun AuthorPickerDialog(
                     }
                     Button(
                         onClick = onDismiss,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF89B4FA))
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFCC70))
                     ) {
-                        Text("关闭", color = Color(0xFF11111B))
+                        Text("关闭", color = Color(0xFF090D14))
                     }
                 }
             }

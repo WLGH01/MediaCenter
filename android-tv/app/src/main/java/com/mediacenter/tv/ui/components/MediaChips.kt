@@ -40,10 +40,10 @@ import androidx.compose.ui.unit.sp
 
 private val ChipBg = Color(0xFF181825)
 private val ChipBgFocused = Color(0xFF313244)
-private val ChipAccent = Color(0xFF89B4FA)
+private val ChipAccent = Color(0xFFFFCC70)
 private val ChipTextPrimary = Color(0xFFCDD6F4)
 private val ChipTextMuted = Color(0xFF6C7086)
-private val ChipTextOnAccent = Color(0xFF11111B)
+private val ChipTextOnAccent = Color(0xFF090D14)
 
 /** 标签 chip：文本统一渲染为 "# 名称" */
 @Composable

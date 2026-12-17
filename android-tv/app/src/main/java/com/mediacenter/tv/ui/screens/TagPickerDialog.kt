@@ -66,7 +66,7 @@ fun TagPickerDialog(
         Box(
             modifier = Modifier
                 .fillMaxWidth(0.72f)
-                .background(Color(0xFF1E1E2E), RoundedCornerShape(16.dp))
+                .background(Color(0xFF1C2430), RoundedCornerShape(16.dp))
                 .border(1.dp, Color(0xFF45475A), RoundedCornerShape(16.dp))
                 .padding(24.dp)
         ) {
@@ -85,7 +85,7 @@ fun TagPickerDialog(
                     Text(
                         text = if (pendingSelection.isEmpty()) "未选择"
                         else pendingSelection.sorted().joinToString(" & "),
-                        color = Color(0xFF89B4FA),
+                        color = Color(0xFFFFCC70),
                         fontSize = 12.sp,
                         maxLines = 1,
                         modifier = Modifier.padding(start = 16.dp)
@@ -103,7 +103,7 @@ fun TagPickerDialog(
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = Color.White,
                         unfocusedTextColor = Color(0xFFCDD6F4),
-                        focusedBorderColor = Color(0xFF89B4FA),
+                        focusedBorderColor = Color(0xFFFFCC70),
                         unfocusedBorderColor = Color(0xFF45475A)
                     ),
                     modifier = Modifier
@@ -165,9 +165,9 @@ fun TagPickerDialog(
                             viewModel.setSelectedTags(pendingSelection)
                             onDismiss()
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF89B4FA))
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFCC70))
                     ) {
-                        Text("完成", color = Color(0xFF11111B))
+                        Text("完成", color = Color(0xFF090D14))
                     }
                 }
             }

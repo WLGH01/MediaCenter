@@ -1,6 +1,6 @@
 package com.mediacenter.tv.data.api
 
-import com.mediacenter.tv.data.model.AddToCollectionRequest
+import com.mediacenter.tv.data.model.*
 import com.mediacenter.tv.data.model.Author
 import com.mediacenter.tv.data.model.AuthorListResponse
 import com.mediacenter.tv.data.model.CollectionItem
@@ -20,6 +20,16 @@ import retrofit2.Response
 import retrofit2.http.*
 
 interface MediaCenterApi {
+    @POST("api/auth/refresh") fun refresh(@Body body: Map<String,String>): retrofit2.Call<Tokens>
+    @GET("api/version") suspend fun version(): Response<Map<String,String>>
+    @GET("api/me/continue") suspend fun resumeList(): Response<MediaListResponse>
+    @GET("api/me/history") suspend fun history(): Response<MediaListResponse>
+    @GET("api/media/{id}/progress") suspend fun resume(@Path("id") id:String): Response<Resume>
+    @PUT("api/media/{id}/progress") suspend fun report(@Path("id") id:String,@Body body:Map<String,@JvmSuppressWildcards Any>): Response<Progress>
+    @GET("api/media/{id}/subtitles") suspend fun subtitles(@Path("id") id:String): Response<Tracks>
+    @GET("api/collections/{id}/next") suspend fun next(@Path("id") id:String,@Query("mediaId") mediaId:String): Response<Next>
+    @PUT("api/collections/{id}/order") suspend fun reorder(@Path("id") id:String,@Body body:AddToCollectionRequest): Response<Unit>
+
 
     @POST("api/auth/login")
     suspend fun login(
@@ -31,6 +41,9 @@ interface MediaCenterApi {
         @Query("page") page: Int = 1,
         @Query("limit") limit: Int = 40,
         @Query("type") type: String? = null,
+        @Query("hybrid") hybrid: Boolean = false,
+        @Query("minHeight") height: Int? = null,
+        @Query("minDuration") seconds: Int? = null,
         @Query("search") search: String? = null,
         @Query("authorId") authorId: String? = null,
         @Query("tags") tags: String? = null,
@@ -88,7 +101,7 @@ interface MediaCenterApi {
         @Path("id") id: String,
         @Query("page") page: Int = 1,
         @Query("limit") limit: Int = 100,
-        @Query("sortBy") sortBy: String = "createdAt",
+        @Query("sortBy") sortBy: String = "position",
         @Query("sortOrder") sortOrder: String = "desc"
     ): Response<MediaListResponse>
 

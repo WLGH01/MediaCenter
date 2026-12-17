@@ -1,218 +1,118 @@
 package com.mediacenter.tv.ui.screens
 
-import android.widget.Toast
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.focusable
+import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Text
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.focus.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.mediacenter.tv.data.api.ApiClient
+import com.mediacenter.tv.data.model.MediaItem
+import com.mediacenter.tv.ui.viewmodel.*
+import kotlinx.coroutines.launch
+import com.mediacenter.tv.ui.components.*
+
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.mediacenter.tv.ui.viewmodel.MainViewModel
 
-@Composable
-fun SettingsScreen(
-    viewModel: MainViewModel,
-    onBack: () -> Unit
-) {
-    val context = LocalContext.current
-    val currentUrl by viewModel.serverUrl.collectAsState()
-    val isLoggedIn by viewModel.isLoggedIn.collectAsState()
-
-    var inputUrl by remember(currentUrl) { mutableStateOf(currentUrl) }
-    var username by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-
-    var isUrlFocused by remember { mutableStateOf(false) }
-    var isUserFocused by remember { mutableStateOf(false) }
-    var isPassFocused by remember { mutableStateOf(false) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF11111B))
-            .padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text(
-            text = "⚙ 设置与账户登录",
-            color = Color.White,
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(bottom = 24.dp)
-        )
-
-        // 服务端地址输入
-        Text(
-            text = "后端服务地址（例: http://192.168.1.100:3000）",
-            color = Color(0xFFA6ADC8),
-            fontSize = 14.sp,
-            modifier = Modifier
-                .align(Alignment.Start)
-                .width(480.dp)
-                .padding(bottom = 6.dp)
-        )
-        Box(
-            modifier = Modifier
-                .width(480.dp)
-                .background(Color(0xFF1E1E2E), RoundedCornerShape(8.dp))
-                .border(
-                    width = if (isUrlFocused) 2.dp else 1.dp,
-                    color = if (isUrlFocused) Color(0xFF6466F1) else Color(0xFF313244),
-                    shape = RoundedCornerShape(8.dp)
-                )
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        ) {
-            BasicTextField(
-                value = inputUrl,
-                onValueChange = { inputUrl = it },
-                textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onFocusChanged { isUrlFocused = it.isFocused }
-                    .focusable()
-            )
-        }
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        if (isLoggedIn) {
-            Text(
-                text = "✅ 当前已登录账户",
-                color = Color(0xFFA6E3A1),
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(bottom = 12.dp)
-            )
-
-            Button(
-                onClick = {
-                    viewModel.logout()
-                    Toast.makeText(context, "已退出登录", Toast.LENGTH_SHORT).show()
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF38BA8))
-            ) {
-                Text("退出当前账户", color = Color.White)
+@Composable fun LoginScreen(vm:MainViewModel) {
+    val c=LocalContext.current
+    val scope=rememberCoroutineScope()
+    var host by remember { mutableStateOf(ApiClient.getServerUrl(c)) }
+    var user by remember { mutableStateOf("") }
+    var pass by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("连接你的私人影库") }
+    var busy by remember { mutableStateOf(false) }
+    val first=remember { FocusRequester() }
+    LaunchedEffect(Unit) { first.requestFocus() }
+    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xff1a3345),Ink,Color(0xff33271d)))),contentAlignment=Alignment.Center) {
+        Column(Modifier.widthIn(max=550.dp).verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text("MEDIA   /   CENTER",fontSize=23.sp,fontWeight=FontWeight.Bold,color=Gold,letterSpacing=3.sp)
+            Text(status,color=Mist)
+            OutlinedTextField(host,{host=it;pass=""},Modifier.fillMaxWidth().focusRequester(first),label={Text("服务器地址")},singleLine=true)
+            LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                items(ApiClient.history(c)) { url -> Pill(url) {host=url; pass=""} }
             }
-        } else {
-            // 用户名
-            Text(
-                text = "用户名",
-                color = Color(0xFFA6ADC8),
-                fontSize = 14.sp,
-                modifier = Modifier
-                    .align(Alignment.Start)
-                    .width(480.dp)
-                    .padding(bottom = 6.dp)
-            )
-            Box(
-                modifier = Modifier
-                    .width(480.dp)
-                    .background(Color(0xFF1E1E2E), RoundedCornerShape(8.dp))
-                    .border(
-                        width = if (isUserFocused) 2.dp else 1.dp,
-                        color = if (isUserFocused) Color(0xFF6466F1) else Color(0xFF313244),
-                        shape = RoundedCornerShape(8.dp)
-                    )
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-            ) {
-                BasicTextField(
-                    value = username,
-                    onValueChange = { username = it },
-                    textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onFocusChanged { isUserFocused = it.isFocused }
-                        .focusable()
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // 密码
-            Text(
-                text = "密码",
-                color = Color(0xFFA6ADC8),
-                fontSize = 14.sp,
-                modifier = Modifier
-                    .align(Alignment.Start)
-                    .width(480.dp)
-                    .padding(bottom = 6.dp)
-            )
-            Box(
-                modifier = Modifier
-                    .width(480.dp)
-                    .background(Color(0xFF1E1E2E), RoundedCornerShape(8.dp))
-                    .border(
-                        width = if (isPassFocused) 2.dp else 1.dp,
-                        color = if (isPassFocused) Color(0xFF6466F1) else Color(0xFF313244),
-                        shape = RoundedCornerShape(8.dp)
-                    )
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-            ) {
-                BasicTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onFocusChanged { isPassFocused = it.isFocused }
-                        .focusable()
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Button(
-                onClick = {
-                    if (username.isBlank() || password.isBlank()) {
-                        Toast.makeText(context, "请输入用户名和密码", Toast.LENGTH_SHORT).show()
-                        return@Button
+            OutlinedTextField(user,{user=it},Modifier.fillMaxWidth(),singleLine=true,label={Text("账号")})
+            OutlinedTextField(pass,{pass=it},Modifier.fillMaxWidth(),singleLine=true,label={Text("密码")},visualTransformation=PasswordVisualTransformation())
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                Pill("登录") {
+                    if(user.isBlank() || pass.isEmpty()) status="请输入账号与密码"
+                    else if(!busy) { busy=true;status="正在登录…";vm.connect(host,user,pass) { busy=false;status=it } }
+                }
+                Pill("测试连接") {
+                    scope.launch {
+                        status="连接中…"
+                        status=runCatching {
+                            val api=ApiClient.publicApi(host)
+                            val r=api.version()
+                            if(r.isSuccessful) "已连接 · "+r.body()?.get("version")
+                            else if(api.getMediaList(limit=1).isSuccessful) "已连接 · 兼容模式" else "无法识别媒体服务"
+                        }.getOrDefault("无法连接，请检查服务器地址")
                     }
-                    viewModel.login(username, password) { success, error ->
-                        if (success) {
-                            Toast.makeText(context, "登录成功！", Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(context, error ?: "登录失败", Toast.LENGTH_LONG).show()
-                        }
+                }
+                Pill("进入影库") { if(!busy) vm.connect(host) { status=it } }
+            }
+            Text("已登录的服务器将恢复会话，其他服务器以访客身份进入",color=Mist,fontSize=12.sp)
+        }
+    }
+}
+
+@Composable fun SettingsScreen(viewModel:MainViewModel,onBack:()->Unit) {
+    val vm=viewModel
+    val c=LocalContext.current
+    val prefs=ApiClient.getPrefs(c)
+    val scope=rememberCoroutineScope()
+    val first=remember { FocusRequester() }
+    var auto by remember { mutableStateOf(prefs.getBoolean("checkUpdates",true)) }
+    var busy by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { first.requestFocus() }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        Text("放映设置",fontSize=26.sp,color=Gold,fontWeight=FontWeight.Bold)
+        Text(vm.serverUrl.collectAsState().value,color=Mist)
+        Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            Pill("返回",Modifier.focusRequester(first),action=onBack)
+            Pill("登录 / 切换服务器") { vm.loginRequired=true }
+            if(vm.isLoggedIn.collectAsState().value) Pill("退出此设备") { vm.logout() }
+        }
+        Text("界面缩放比例    ${vm.scale}%     ·     安全边距 ${vm.inset}%",color=Color.White)
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            Pill("− 5%") { vm.scale=maxOf(70,vm.scale-5);vm.preferences() }
+            Pill("+ 5%") { vm.scale=minOf(130,vm.scale+5);vm.preferences() }
+            Pill("重置") { vm.scale=100;vm.inset=3;vm.preferences() }
+            Pill("安全边距") { vm.inset=(vm.inset+1)%7;vm.preferences() }
+        }
+        Pill("高级 · 显示音频和图片    "+if(vm.mixed) "开" else "关") {
+            vm.mixed=!vm.mixed;vm.preferences(); vm.browse(0);vm.recent()
+        }
+        Text("应用更新   /   "+vm.status,color=Mist)
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            Pill("启动检查    "+if(auto) "开" else "关") { auto=!auto;prefs.edit().putBoolean("checkUpdates",auto).apply() }
+            Pill("立即检查") { vm.checkUpdates() }
+            vm.update?.let { release ->
+                Pill(if(busy) "校验中…" else "下载并安装") {
+                    if(!busy) scope.launch {
+                        busy=true
+                        vm.status=runCatching { Updates.install(c,release) }.getOrDefault("下载、签名校验或权限检查失败")
+                        busy=false
                     }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6466F1))
-            ) {
-                Text("登录账户", color = Color.White)
+                }
             }
         }
-
-        Spacer(modifier = Modifier.height(28.dp))
-
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Button(
-                onClick = {
-                    viewModel.updateServerUrl(inputUrl)
-                    onBack()
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF313244))
-            ) {
-                Text("保存设置并返回", color = Color.White)
-            }
-        }
+        vm.update?.let { Text(it.notes,color=Mist,fontSize=14.sp) }
+        Spacer(Modifier.height(16.dp))
+        Pill("完成",action=onBack)
     }
 }

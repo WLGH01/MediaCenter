@@ -11,7 +11,9 @@ import com.mediacenter.tv.data.model.MediaItem
 import com.mediacenter.tv.data.model.Tag
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.*
+import androidx.compose.runtime.*
+import com.mediacenter.tv.data.model.Tokens
 
 sealed class MediaUiState {
     object Loading : MediaUiState()
@@ -24,7 +26,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow<MediaUiState>(MediaUiState.Loading)
     val uiState: StateFlow<MediaUiState> = _uiState
 
-    private val _selectedType = MutableStateFlow<String?>(null) // null = ALL, "video", "audio", "image"
+    private val _selectedType = MutableStateFlow<String?>("video") // null = ALL, "video", "audio", "image"
     val selectedType: StateFlow<String?> = _selectedType
 
     private val _serverUrl = MutableStateFlow(ApiClient.getServerUrl(getApplication()))
@@ -50,11 +52,75 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var currentPage = 1
 
-    init {
-        loadMedia()
-        loadFilterOptions()
+    private val prefs = ApiClient.getPrefs(application)
+    var scale by mutableIntStateOf(prefs.getInt("scale",100).coerceIn(70,130))
+    var inset by mutableIntStateOf(prefs.getInt("inset",3))
+    var mixed by mutableStateOf(prefs.getBoolean("mixed",false))
+    var section by mutableIntStateOf(0)
+    var search by mutableStateOf("")
+    var anyTag by mutableStateOf(false)
+    var minHeight by mutableIntStateOf(0)
+    var minSeconds by mutableIntStateOf(0)
+    var history by mutableStateOf(emptyList<MediaItem>())
+    var watching by mutableStateOf(emptyList<MediaItem>())
+    var focused by mutableStateOf<String?>(null)
+    var loginRequired by mutableStateOf(!prefs.contains("server_url"))
+    var update by mutableStateOf<Release?>(null)
+    var status by mutableStateOf("")
+    private var loading:Job? = null
+    fun checkUpdates() = viewModelScope.launch {
+        status="正在检查更新…"
+        runCatching { Updates.check(getApplication()) }.onSuccess {
+            update=it
+            status=if(it==null) "已是最新版本" else "发现新版本 "+it.name
+        }.onFailure { status="暂时无法获取版本信息" }
     }
-
+    fun preferences() {
+        prefs.edit().putInt("scale",scale).putInt("inset",inset).putBoolean("mixed",mixed).apply()
+    }
+    fun recent() {
+        if(!_isLoggedIn.value) return
+        viewModelScope.launch {
+            val api=ApiClient.getApi(getApplication())
+            runCatching {
+                watching=api.resumeList().body()?.items.orEmpty().filter { mixed || it.mediaType=="video" }
+                history=api.history().body()?.items.orEmpty().distinctBy { it.id }.filter { mixed || it.mediaType=="video" }
+            }
+        }
+    }
+    fun browse(index:Int) {
+        section=index
+        focused=null
+        selectedCollectionId.value=null
+        selectedAuthorId.value=null
+        selectedTags.value=emptySet()
+        search=""; minHeight=0; minSeconds=0; anyTag=false
+        sortBy.value="createdAt"; sortOrder.value="desc"
+        _selectedType.value=if(mixed) null else "video"
+        page(1)
+    }
+    fun page(number:Int=1) { currentPage=number; loadMedia() }
+    init {
+        if(prefs.getBoolean("checkUpdates",true)) checkUpdates()
+        _selectedType.value=if(mixed) null else "video"
+        if(!loginRequired) { recent(); refresh() }
+    }
+    private fun resetAccount() {
+        viewModelScope.coroutineContext.cancelChildren()
+        _isLoggedIn.value=ApiClient.getToken(getApplication())!=null
+        mediaCollectionIds.value=emptyMap()
+        collections.value=emptyList(); authors.value=emptyList(); tags.value=emptyList()
+        history=emptyList(); watching=emptyList()
+        browse(0); recent(); loadFilterOptions()
+    }
+    fun reorder(items:List<MediaItem>) {
+        val id=selectedCollectionId.value ?: return
+        viewModelScope.launch {
+            val ok=runCatching { ApiClient.getApi(getApplication()).reorder(id,
+                com.mediacenter.tv.data.model.AddToCollectionRequest(items.map { it.id })).isSuccessful }.getOrDefault(false)
+            if(ok) loadMedia() else _uiState.value=MediaUiState.Error("保存顺序失败，请刷新后重试")
+        }
+    }
     fun loadFilterOptions() {
         viewModelScope.launch {
             try {
@@ -71,7 +137,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     collections.value = emptyList()
                 }
             } catch (e: Exception) {
-                e.printStackTrace()
+                if(e is CancellationException) throw e
             }
         }
     }
@@ -84,14 +150,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val res = api.getCollections()
                 if (res.isSuccessful) {
                     collections.value = res.body()?.collections ?: emptyList()
-                } else if (res.code() == 401) {
-                    // 会话失效
-                    ApiClient.saveToken(getApplication(), null)
-                    _isLoggedIn.value = false
-                    collections.value = emptyList()
+                } else if(res.code()==401 && ApiClient.getToken(getApplication())==null) {
+                    _isLoggedIn.value=false; collections.value=emptyList(); loginRequired=true
                 }
             } catch (e: Exception) {
-                e.printStackTrace()
+                if(e is CancellationException) throw e
             }
         }
     }
@@ -161,48 +224,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadMedia()
     }
 
-    fun updateServerUrl(url: String) {
-        ApiClient.saveServerUrl(getApplication(), url)
-        _serverUrl.value = ApiClient.getServerUrl(getApplication())
-        currentPage = 1
-        loadMedia()
-        loadFilterOptions()
+    fun connect(url:String, username:String="",password:String="",onError:(String)->Unit) {
+        viewModelScope.launch {
+            try {
+                val c=getApplication<Application>()
+                val base=ApiClient.normalize(url)
+                if(username.isNotBlank()) {
+                    val response=ApiClient.publicApi(base).login(com.mediacenter.tv.data.model.LoginRequest(username.trim(),password))
+                    val data=response.body() ?: return@launch onError("登录未成功，请检查账号和密码 · "+response.code())
+                    withContext(Dispatchers.IO) { ApiClient.save(c,base,Tokens(data.token,data.refreshToken)) }
+                }
+                ApiClient.saveServerUrl(c,base)
+                _serverUrl.value=base
+                loginRequired=false
+                resetAccount()
+            } catch(e:Exception) { onError("请检查服务器地址、网络与设备密钥") }
+        }
     }
-
     fun refresh() {
         currentPage = 1
         loadMedia()
         loadFilterOptions()
     }
 
-    fun login(username: String, password: String, onResult: (Boolean, String?) -> Unit) {
-        viewModelScope.launch {
-            try {
-                val api = ApiClient.getApi(getApplication())
-                val response = api.login(com.mediacenter.tv.data.model.LoginRequest(username, password))
-                if (response.isSuccessful && response.body() != null) {
-                    val token = response.body()!!.token
-                    ApiClient.saveToken(getApplication(), token)
-                    _isLoggedIn.value = true
-                    loadMedia()
-                    loadFilterOptions()
-                    onResult(true, null)
-                } else {
-                    onResult(false, "登录失败: ${response.code()} ${response.message()}")
-                }
-            } catch (e: Exception) {
-                onResult(false, "网络错误: ${e.localizedMessage}")
-            }
-        }
-    }
-
     fun logout() {
-        ApiClient.saveToken(getApplication(), null)
-        _isLoggedIn.value = false
-        collections.value = emptyList()
-        mediaCollectionIds.value = emptyMap()
-        selectedCollectionId.value = null
-        loadMedia()
+        ApiClient.save(getApplication(),serverUrl.value,null)
+        loginRequired=true
+        resetAccount()
     }
 
     // ========== 收藏夹操作 ==========
@@ -223,7 +271,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     onLoaded(ids)
                 }
             } catch (e: Exception) {
-                e.printStackTrace()
+                if(e is CancellationException) throw e
             }
         }
     }
@@ -314,17 +362,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ========== 媒体加载 ==========
 
     fun loadMedia() {
-        viewModelScope.launch {
+        loading?.cancel()
+        loading=viewModelScope.launch {
             _uiState.value = MediaUiState.Loading
             try {
                 val api = ApiClient.getApi(getApplication())
 
                 if (selectedCollectionId.value != null) {
-                    val response = api.getCollectionMedia(selectedCollectionId.value!!)
+                    val response = api.getCollectionMedia(selectedCollectionId.value!!, page=currentPage)
                     if (response.isSuccessful && response.body() != null) {
                         val data = response.body()!!
                         _uiState.value = MediaUiState.Success(
-                            items = data.items,
+                            items = data.items.filter { mixed || it.mediaType=="video" },
                             totalPages = data.pagination?.totalPages ?: 1,
                             currentPage = data.pagination?.page ?: 1
                         )
@@ -341,12 +390,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 // 多选标签 → 标签表达式（AND 语义），如 "A&B"
-                val tagsExpr = selectedTags.value.takeIf { it.isNotEmpty() }?.joinToString("&")
+                val tagsExpr = selectedTags.value.takeIf { it.isNotEmpty() }?.joinToString(if(anyTag) "|" else "&")
 
                 val response = api.getMediaList(
                     page = currentPage,
                     limit = 40,
-                    type = _selectedType.value,
+                    type = _selectedType.value, search=search.ifBlank { null }, hybrid=search.isNotBlank(),
+                    height=minHeight.takeIf { it>0 },seconds=minSeconds.takeIf { it>0 },
                     authorId = selectedAuthorId.value,
                     tags = tagsExpr,
                     sortBy = sortBy.value,
@@ -364,7 +414,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.value = MediaUiState.Error("加载失败: ${response.code()} ${response.message()}")
                 }
             } catch (e: Exception) {
-                _uiState.value = MediaUiState.Error("网络连接失败: ${e.localizedMessage}")
+                if(e is CancellationException) throw e
+                _uiState.value = MediaUiState.Error("连接失败，请检查网络或服务器地址")
             }
         }
     }

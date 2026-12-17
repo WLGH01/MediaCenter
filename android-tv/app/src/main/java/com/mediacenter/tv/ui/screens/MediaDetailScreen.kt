@@ -80,7 +80,7 @@ fun MediaDetailScreen(
         try { playFocusRequester.requestFocus() } catch (_: Exception) {}
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0D0D15))) {
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF090D14))) {
         // ===== 背景：封面大图 + 暗化渐变 =====
         val bgUrl = remember(detail.id, detail.thumbUrl) {
             ApiClient.getThumbnailUrl(context, detail.id, detail.thumbUrl)
@@ -114,15 +114,15 @@ fun MediaDetailScreen(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 48.dp, vertical = 32.dp),
+                .padding(horizontal = 22.dp, vertical = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(36.dp)
         ) {
             // ===== 左侧海报 =====
             Column(verticalArrangement = Arrangement.Center) {
                 Box(
                     modifier = Modifier
-                        .width(300.dp)
-                        .height(190.dp)
+                        .fillMaxWidth(.31f)
+                        .aspectRatio(16f / 9)
                         .clip(RoundedCornerShape(16.dp))
                         .background(Color(0xFF181825))
                         .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(16.dp))
@@ -295,7 +295,7 @@ fun MediaDetailScreen(
                     Button(
                         onClick = { onPlay(detail) },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF89B4FA)
+                            containerColor = Color(0xFFFFCC70)
                         ),
                         modifier = Modifier
                             .focusRequester(playFocusRequester)
@@ -323,7 +323,7 @@ fun MediaDetailScreen(
                 .padding(16.dp)
                 .scale(if (backFocused) 1.05f else 1f)
                 .background(
-                    if (backFocused) Color(0x2689B4FA) else Color(0x1411111B),
+                    if (backFocused) Color(0x26FFCC70) else Color(0x1411111B),
                     RoundedCornerShape(8.dp)
                 )
                 .onFocusChanged { backFocused = it.isFocused }
@@ -351,18 +351,18 @@ private fun OutlinedActionButton(text: String, onClick: () -> Unit) {
     val scale by animateFloatAsState(if (isFocused) 1.05f else 1f, label = "btnScale")
     Text(
         text = text,
-        color = if (isFocused) Color(0xFF89B4FA) else Color(0xFFBAC2DE),
+        color = if (isFocused) Color(0xFFFFCC70) else Color(0xFFBAC2DE),
         fontSize = 16.sp,
         fontWeight = FontWeight.Medium,
         modifier = Modifier
             .scale(scale)
             .background(
-                if (isFocused) Color(0x2689B4FA) else Color(0x1411111B),
+                if (isFocused) Color(0x26FFCC70) else Color(0x1411111B),
                 RoundedCornerShape(10.dp)
             )
             .border(
                 1.5.dp,
-                if (isFocused) Color(0xFF89B4FA) else Color(0xFF45475A),
+                if (isFocused) Color(0xFFFFCC70) else Color(0xFF45475A),
                 RoundedCornerShape(10.dp)
             )
             .onFocusChanged { isFocused = it.isFocused }
