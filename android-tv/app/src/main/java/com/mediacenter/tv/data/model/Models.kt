@@ -10,24 +10,24 @@ data class User(
 
 data class LoginRequest(
     val username: String,
-    val password: String
+    val password: String, val deviceName: String = "Android TV · " + android.os.Build.MODEL
 )
 
 data class LoginResponse(
-    val token: String,
+    val token: String, val refreshToken: String?,
     val user: User
 )
 
 data class MediaItem(
-    val id: String,
+    @SerializedName(value="id", alternate=["media_id"]) val id: String,
     val title: String? = null,
     val originalName: String? = null,
     val description: String? = null,
     val fileSize: Long? = 0L,
-    val duration: Double? = null,
+    @SerializedName(value="duration", alternate=["duration_sec"]) val duration: Double? = null,
     val width: Int? = null,
     val height: Int? = null,
-    val mimeType: String? = null,
+    @SerializedName(value="mimeType", alternate=["mime_type"]) val mimeType: String? = null,
     val visibility: String? = null,
     val createdAt: String? = null,
     val authorId: String? = null,
@@ -39,6 +39,7 @@ data class MediaItem(
     val streamUrl: String? = null,
     val thumbUrl: String? = null,
     // 收藏夹接口返回的收藏时间
+    val position_sec: Double? = null, val completed: Boolean = false,
     val favoritedAt: String? = null
 ) {
     val displayTitle: String
@@ -142,3 +143,10 @@ data class CreateCollectionRequest(
 data class CreateCollectionResponse(
     val collection: CollectionItem? = null
 )
+
+data class Tokens(val token: String, val refreshToken: String?)
+data class Progress(val position_sec: Double, val completed: Boolean, val revision: Long, val sessionId: String?)
+data class Resume(val item: Progress?)
+data class Track(val url: String, val language: String?)
+data class Tracks(val tracks: List<Track>)
+data class Next(val nextId: String?)

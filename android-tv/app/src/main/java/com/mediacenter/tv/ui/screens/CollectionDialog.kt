@@ -71,7 +71,7 @@ fun CollectionDialog(
         Box(
             modifier = Modifier
                 .fillMaxWidth(0.62f)
-                .background(Color(0xFF1E1E2E), RoundedCornerShape(16.dp))
+                .background(Color(0xFF1C2430), RoundedCornerShape(16.dp))
                 .border(1.dp, Color(0xFF45475A), RoundedCornerShape(16.dp))
                 .padding(24.dp)
         ) {
@@ -153,7 +153,7 @@ fun CollectionDialog(
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = Color.White,
                                 unfocusedTextColor = Color(0xFFCDD6F4),
-                                focusedBorderColor = Color(0xFF89B4FA),
+                                focusedBorderColor = Color(0xFFFFCC70),
                                 unfocusedBorderColor = Color(0xFF45475A)
                             ),
                             modifier = Modifier
@@ -173,11 +173,11 @@ fun CollectionDialog(
                             },
                             enabled = newCollectionName.isNotBlank(),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF89B4FA),
+                                containerColor = Color(0xFFFFCC70),
                                 disabledContainerColor = Color(0xFF313244)
                             )
                         ) {
-                            Text("创建", color = Color(0xFF11111B))
+                            Text("创建", color = Color(0xFF090D14))
                         }
                     }
                 }
@@ -216,7 +216,7 @@ private fun CollectionToggleChip(
         modifier = Modifier
             .background(
                 color = when {
-                    checked -> Color(0xFF89B4FA)
+                    checked -> Color(0xFFFFCC70)
                     isFocused -> Color(0xFF313244)
                     else -> Color(0xFF181825)
                 },
@@ -224,7 +224,7 @@ private fun CollectionToggleChip(
             )
             .border(
                 width = if (isFocused && !checked) 2.dp else 0.dp,
-                color = if (isFocused) Color(0xFF89B4FA) else Color.Transparent,
+                color = if (isFocused) Color(0xFFFFCC70) else Color.Transparent,
                 shape = RoundedCornerShape(10.dp)
             )
             .onFocusChanged { isFocused = it.isFocused }
@@ -235,7 +235,7 @@ private fun CollectionToggleChip(
         Column {
             Text(
                 text = title,
-                color = if (checked) Color(0xFF11111B) else Color(0xFFCDD6F4),
+                color = if (checked) Color(0xFF090D14) else Color(0xFFCDD6F4),
                 fontSize = 13.sp,
                 fontWeight = if (checked || isFocused) FontWeight.Bold else FontWeight.Normal,
                 maxLines = 1
