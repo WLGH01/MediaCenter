@@ -77,17 +77,20 @@ object ApiClient {
         .baseUrl(normalize(base)).client(client).addConverterFactory(GsonConverterFactory.create())
         .build().create(MediaCenterApi::class.java)
 
+    // A retry can follow rotation, never another interactive login.
+    private val refreshed = mutableMapOf<String,Pair<Tokens,Tokens>>()
     private val refreshLock = Any()
     private fun renew(c:Context,base:String,old:Tokens):Tokens? = synchronized(refreshLock) {
         val active = tokens(c,base)
-        if(active!=old) return@synchronized active
+        if(active!=old) return@synchronized active?.takeIf { refreshed[base]==(old to it) }
         val refresh = old.refreshToken ?: return@synchronized null
         val res = runCatching { publicApi(base).refresh(mapOf("refreshToken" to refresh)).execute() }.getOrNull()
             ?: return@synchronized null
-        synchronized(this) {
-            if(tokens(c,base)!=old) return@synchronized null
+        synchronized(this) commit@{
+            if(tokens(c,base)!=old) return@commit null
             val fresh = res.body()
             if(fresh!=null || res.code()==401 || res.code()==403) save(c,base,fresh)
+            if(fresh!=null) refreshed[base]=old to fresh
             fresh
         }
     }

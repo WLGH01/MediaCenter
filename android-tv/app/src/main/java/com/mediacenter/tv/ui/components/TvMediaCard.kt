@@ -34,7 +34,24 @@ val Mist=Color(0xffb5bdcc)
         ImageRequest.Builder(context).data(url).size(if(large) 1600 else 480).crossfade(180).build()
     }
     Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xff293c52),Ink)))) {
-        Text(item.displayTitle.take(1),Modifier.align(Alignment.Center),color=Color.White.copy(.22f),fontSize=32.sp)
+        val hue=(item.id.hashCode() and 0xffff)%360f
+        Canvas(Modifier.fillMaxSize()) {
+            val w=size.width
+            val h=size.height
+            drawRect(Brush.verticalGradient(listOf(Color.hsv(hue,.56f,.49f),Color(0xfff6bc89))))
+            drawCircle(Color(0xffffdcab),h*.16f,androidx.compose.ui.geometry.Offset(w*.74f,h*.38f))
+            for(layer in 0..3) {
+                val path=Path().apply {
+                    moveTo(0f,h)
+                    for(i in 0..36) {
+                        val wave=kotlin.math.sin(i*.31+layer+hue)*.11+kotlin.math.sin(i*.83+layer)*.033
+                        lineTo(w*i/36,h*(.53f+layer*.12f+wave.toFloat()))
+                    }
+                    lineTo(w,h);close()
+                }
+                drawPath(path,Color.hsv(hue,.43f,.48f-layer*.12f))
+            }
+        }
         AsyncImage(request,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
     }
 }
@@ -61,7 +78,7 @@ val Mist=Color(0xffb5bdcc)
             Cover(item)
             item.duration?.takeIf { it>0 }?.let { d ->
                 val t=d.toInt()
-                Text("%d:%02d".format(t/60,t%60),Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                Text(if(t>=3600) "%d:%02d:%02d".format(t/3600,t/60%60,t%60) else "%d:%02d".format(t/60,t%60),Modifier.align(Alignment.BottomEnd).padding(8.dp)
                     .background(Color.Black.copy(.78f),RoundedCornerShape(4.dp)).padding(4.dp,1.dp),color=Color.White,fontSize=11.sp)
                 item.position_sec?.let { Box(Modifier.align(Alignment.BottomStart).fillMaxWidth((it/d).toFloat().coerceIn(0f,1f)).height(3.dp).background(Gold)) }
             }

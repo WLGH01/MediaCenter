@@ -29,11 +29,12 @@ class CinemaTest {
     @Test fun screens() {
         val controller=Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val a=controller.get()
+        controller.windowFocusChanged(true)
         val prefs=ApiClient.getPrefs(a)
         prefs.edit().clear().putBoolean("checkUpdates",false).apply()
         val vm=MainViewModel(a.application)
         val films=listOf("远山之上","蓝色星球","日落时分","风吹麦浪","冬日").mapIndexed { i,title ->
-            MediaItem(id="demo$i",title=title,authorName="山海影像",duration=3600.0,height=1080,
+            MediaItem(id="demo${i*73}",title=title,authorName="山海影像",duration=3600.0,height=1080,
                 thumbUrl="http://127.0.0.1:1/cover$i", position_sec=300.0+i*400)
         }
         (vm.uiState as MutableStateFlow).value=MediaUiState.Success(films,1,1)
@@ -60,7 +61,7 @@ class CinemaTest {
             val bitmap=Bitmap.createBitmap(view.width,view.height,Bitmap.Config.ARGB_8888)
             view.draw(Canvas(bitmap))
             val file=File("build/tv-preview/$name.png")
-            file.parentFile.mkdirs()
+            file.parentFile?.mkdirs()
             file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG,100,it) }
             check(file.length()>5000)
         }
@@ -68,13 +69,19 @@ class CinemaTest {
         val before=vm.focused
         for(action in 0..1) view.dispatchKeyEvent(KeyEvent(action,KeyEvent.KEYCODE_DPAD_RIGHT))
         settle()
-        check(before!=null && vm.focused!=before)
+        val after=vm.focused
         shot("right")
+        repeat(2) {
+            for(action in 0..1) view.dispatchKeyEvent(KeyEvent(action,KeyEvent.KEYCODE_DPAD_LEFT))
+            settle()
+        }
+        shot("navigation")
         screen=1
         for(scale in listOf(70,100,130)) { vm.scale=scale;shot("settings-$scale") }
         vm.scale=100
         screen=2
         shot("login")
+        check(before!=null && after!=before) { "D-pad: $before to $after" }
         controller.pause().stop().destroy()
     }
 }

@@ -41,7 +41,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
         Column(Modifier.widthIn(max=550.dp).verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("MEDIA   /   CENTER",fontSize=23.sp,fontWeight=FontWeight.Bold,color=Gold,letterSpacing=3.sp)
             Text(status,color=Mist)
-            OutlinedTextField(host,{host=it;pass=""},Modifier.fillMaxWidth().focusRequester(first),label={Text("服务器地址")},singleLine=true)
+            OutlinedTextField(host,{host=it;pass=""},Modifier.fillMaxWidth().focusRequester(first),placeholder={Text("http://服务器地址:端口")},label={Text("服务器地址")},singleLine=true)
             LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 items(ApiClient.history(c)) { url -> Pill(url) {host=url; pass=""} }
             }

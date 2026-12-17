@@ -302,7 +302,7 @@ fun MediaDetailScreen(
                             .height(48.dp)
                     ) {
                         Text(
-                            text = if (detail.mediaType == "image") "查看图片" else "▶  播放",
+                            text = if (detail.mediaType == "image") "查看图片" else if ((media.position_sec ?: 0.0)>0 && !media.completed) "继续观看" else "▶  播放",
                             color = Color(0xFF11111B),
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
@@ -327,7 +327,6 @@ fun MediaDetailScreen(
                     RoundedCornerShape(8.dp)
                 )
                 .onFocusChanged { backFocused = it.isFocused }
-                .focusable()
                 .clickable { onBack() }
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -366,7 +365,6 @@ private fun OutlinedActionButton(text: String, onClick: () -> Unit) {
                 RoundedCornerShape(10.dp)
             )
             .onFocusChanged { isFocused = it.isFocused }
-            .focusable()
             .clickable { onClick() }
             .padding(horizontal = 24.dp, vertical = 12.dp)
     )

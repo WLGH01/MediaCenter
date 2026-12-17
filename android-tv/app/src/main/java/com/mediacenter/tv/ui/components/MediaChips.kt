@@ -33,8 +33,8 @@ import androidx.compose.ui.unit.sp
  * - 胶囊形状（RoundedCornerShape 50）
  * - 标签文本统一渲染为 "# 名称"，作者统一渲染为 "👤 名称"
  * - 未选中：深底 #181825 + 浅字 #CDD6F4 + 边框 #313244
- * - 聚焦：  蓝色边框 #89B4FA + 放大 1.06
- * - 选中：  蓝底 #89B4FA + 深字 #11111B
+ * - 聚焦：  琥珀色边框 #FFCC70 + 放大 1.06
+ * - 选中：  琥珀底 #FFCC70 + 深字 #11111B
  * - compact 模式：媒体卡片上的静态小标签（无交互、无聚焦、10sp）
  */
 
@@ -105,7 +105,7 @@ private fun MediaChip(
         // 静态紧凑样式：媒体卡片角标
         Row(
             modifier = modifier
-                .background(Color(0x6689B4FA), RoundedCornerShape(4.dp))
+                .background(Color(0x66FFCC70), RoundedCornerShape(4.dp))
                 .padding(horizontal = 5.dp, vertical = 1.dp)
         ) {
             Text(
@@ -150,7 +150,6 @@ private fun MediaChip(
                 if (interactive) {
                     Modifier
                         .onFocusChanged { isFocused = it.isFocused }
-                        .focusable()
                         .clickable { onClick?.invoke() }
                 } else Modifier
             )

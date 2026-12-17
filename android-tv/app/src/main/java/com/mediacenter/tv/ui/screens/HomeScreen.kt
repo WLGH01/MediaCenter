@@ -29,22 +29,61 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.ui.input.key.*
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.semantics.*
 
 private val sections=listOf("首页","媒体库","搜索","创作者与标签","收藏","观看历史","设置")
-private val icons=listOf("⌂","▦","⌕","◎","★","◷","⚙")
+// All rail glyphs share a 24-unit viewport and a 2-unit rounded stroke.
+private val icons=listOf(
+    "M3 10 L12 2.8 L21 10 V20 Q21 21 20 21 H15 V14 H9 V21 H4 Q3 21 3 20 Z",
+    "M3 3 H10 V10 H3 Z M14 3 H21 V10 H14 Z M3 14 H10 V21 H3 Z M14 14 H21 V21 H14 Z",
+    "M18 10.5 A7.5 7.5 0 1 1 3 10.5 A7.5 7.5 0 1 1 18 10.5 M16 16 L21 21",
+    "M14 7.5 A4.5 4.5 0 1 1 5 7.5 A4.5 4.5 0 1 1 14 7.5 M2.5 21 V19 C2.5 14 16.5 14 16.5 19 V21 M18 4 Q23 8 18 11 M19 15 Q22 16 22 20",
+    "M12 2 L15.1 8.4 L22 9.4 L17 14.4 L18.2 21.4 L12 18 L5.8 21.4 L7 14.4 L2 9.4 L8.9 8.4 Z",
+    "M3 11 A9 9 0 1 1 5.5 18 M2 5 V11 H8 M12 7 V12 L15.5 14",
+    "M3 6 H7 M11 6 H21 M3 12 H13 M17 12 H21 M3 18 H7 M11 18 H21 M11 6 A2 2 0 1 0 7 6 A2 2 0 1 0 11 6 M17 12 A2 2 0 1 0 13 12 A2 2 0 1 0 17 12 M11 18 A2 2 0 1 0 7 18 A2 2 0 1 0 11 18"
+).map { PathParser().parsePathString(it).toPath() }
 
-@OptIn(ExperimentalFoundationApi::class)
+@Composable private fun RailEntry(index:Int,expanded:Boolean,active:Boolean,badge:Boolean,focus:FocusRequester,click:()->Unit) {
+    var hot by remember { mutableStateOf(false) }
+    val tint=when { hot->Ink; active->Gold;else->Mist }
+    val label=sections[index]
+    Row(Modifier.fillMaxWidth().height(44.dp).focusRequester(focus)
+        .onFocusChanged { hot=it.isFocused }.clip(RoundedCornerShape(12.dp))
+        .background(when { hot->Gold;active->Color(0xff403529);else->Color.Transparent })
+        .semantics { contentDescription=label;selected=active }.clickable(onClick=click),
+        verticalAlignment=Alignment.CenterVertically) {
+        Box(Modifier.size(width=52.dp,height=44.dp),contentAlignment=Alignment.Center) {
+            Canvas(Modifier.size(22.dp)) {
+                scale(size.width/24f,pivot=androidx.compose.ui.geometry.Offset.Zero) {
+                    drawPath(icons[index],tint,style=Stroke(2f,cap=StrokeCap.Round,join=StrokeJoin.Round))
+                }
+            }
+            if(badge) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(7.dp).background(Color(0xfffa6262),androidx.compose.foundation.shape.CircleShape))
+        }
+        if(expanded) Text(label,color=tint,fontSize=15.sp,maxLines=1)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class,ExperimentalComposeUiApi::class)
 @Composable fun HomeScreen(viewModel:MainViewModel,onMediaSelect:(MediaItem)->Unit,onOpenSettings:()->Unit) {
+    val inputMode=LocalInputModeManager.current
     val vm=viewModel
     val state by vm.uiState.collectAsState()
     val page=state as? MediaUiState.Success
     val section=vm.section
-    val list=if(section==5) vm.history else page?.items.orEmpty()
+    val selected by vm.selectedCollectionId.collectAsState()
+    val list=when {
+        section==5 -> vm.history
+        section==4 && selected==null -> emptyList()
+        else -> page?.items.orEmpty()
+    }
     var expanded by remember { mutableStateOf(false) }
-    val rail=remember { FocusRequester() }
+
     var hero by remember { mutableStateOf<MediaItem?>(null) }
     val featured=hero ?: vm.watching.firstOrNull() ?: list.firstOrNull()
-    val collection by vm.selectedCollectionId.collectAsState()
+    val collection=selected
     val menu=remember { List(7) { FocusRequester() } }
     val anchor=remember { FocusRequester() }
     var restore by remember { mutableStateOf(true) }
@@ -70,8 +109,8 @@ private val icons=listOf("⌂","▦","⌕","◎","★","◷","⚙")
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent,Ink))))
             }
         }
-        Column(Modifier.fillMaxSize().padding(start=82.dp,end=10.dp).onPreviewKeyEvent {
-            if(it.type==KeyEventType.KeyDown && it.key==Key.DirectionLeft && section==0 && vm.focused?.substringAfter(':') in listOf(list.firstOrNull()?.id,vm.watching.firstOrNull()?.id)){
+        Column(Modifier.fillMaxSize().padding(start=if(expanded) 208.dp else 82.dp,end=10.dp).onPreviewKeyEvent {
+            if(it.type==KeyEventType.KeyDown && it.key==Key.DirectionLeft && section==0 && vm.focused in listOf("最近入库:"+list.firstOrNull()?.id,"继续观看:"+vm.watching.firstOrNull()?.id)){
                 menu[section].requestFocus(); true
             } else false
         }) {
@@ -85,7 +124,7 @@ private val icons=listOf("⌂","▦","⌕","◎","★","◷","⚙")
                     Text("今日放映    /    "+(featured.displayAuthorName ?: "私人影库"),fontSize=13.sp,color=Gold)
                     Text(featured.displayTitle,color=Color.White,fontSize=34.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
                     Text(listOfNotNull(featured.height?.let { if(it>=2160) "4K" else "${it}P" },
-                        featured.duration?.let { formatDuration(it) },featured.tags?.take(3)?.joinToString("   ") { it.name }).joinToString("     ·     "),
+                        featured.duration?.let { formatDuration(it) },featured.tags?.takeIf { it.isNotEmpty() }?.take(3)?.joinToString("   ") { it.name }).joinToString("     ·     "),
                         color=Mist,maxLines=1,fontSize=14.sp)
                 }
             }
@@ -139,6 +178,7 @@ private val icons=listOf("⌂","▦","⌕","◎","★","◷","⚙")
             }
             LaunchedEffect(target,restore,state) {
                 if(restore && state !is MediaUiState.Loading) {
+                    inputMode.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard)
                     withFrameNanos {}
                     if(target==null || section in 2..4 && vm.focused==null || !runCatching { anchor.requestFocus();true }.getOrDefault(false))
                         menu[section].requestFocus()
@@ -147,11 +187,10 @@ private val icons=listOf("⌂","▦","⌕","◎","★","◷","⚙")
             }
         }
         Column(Modifier.fillMaxHeight().width(if(expanded) 190.dp else 64.dp).background(Ink.copy(.97f))
-            .focusRequester(rail).onFocusChanged { expanded=it.hasFocus }.focusGroup()
+            .onFocusChanged { expanded=it.hasFocus }.focusGroup()
             .verticalScroll(rememberScrollState()).padding(6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-            sections.forEachIndexed { i,label ->
-                Pill(icons[i]+(if(expanded) "    "+label else "")+(if(i==6 && vm.update!=null) " 🔴" else ""),
-                    Modifier.fillMaxWidth().focusRequester(menu[i]),section==i) { select(i) }
+            sections.indices.forEach { i ->
+                RailEntry(i,expanded,section==i,i==6 && vm.update!=null,menu[i]) { select(i) }
             }
         }
     }

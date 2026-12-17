@@ -95,6 +95,7 @@ private class Reporter(val vm:MainViewModel,val id:String) {
         var position by remember { mutableLongStateOf(0) }
         var duration by remember { mutableLongStateOf(0) }
         var message by remember { mutableStateOf("") }
+        var pixels by remember { mutableStateOf(VideoSize.UNKNOWN) }
         var mode by remember { mutableIntStateOf(0) }
         var speed by remember { mutableFloatStateOf(1f) }
         var step by remember { mutableIntStateOf(prefs.getInt("seek",10)) }
@@ -141,6 +142,7 @@ private class Reporter(val vm:MainViewModel,val id:String) {
         }
         DisposableEffect(player) {
             val listener=object:Player.Listener {
+                override fun onVideoSizeChanged(videoSize:VideoSize) { pixels=videoSize }
                 override fun onIsPlayingChanged(isPlaying:Boolean) { if(!isPlaying) reporter.save(player) }
                 override fun onPlaybackStateChanged(state:Int) {
                     if(state==Player.STATE_ENDED) {
@@ -166,7 +168,7 @@ private class Reporter(val vm:MainViewModel,val id:String) {
             if(e.action!=KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
             when(code) {
                 KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_MEDIA_REWIND,KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                    val sign=if(code==21 || code==89) -1 else 1
+                    val sign=if(code==KeyEvent.KEYCODE_DPAD_LEFT || code==KeyEvent.KEYCODE_MEDIA_REWIND) -1 else 1
                     if(panel>=0) { panel=(panel+sign+choices.size)%choices.size; reveal() }
                     else {
                         position=(player.currentPosition+sign*step*1000L).coerceIn(0,player.duration.coerceAtLeast(0))
@@ -196,7 +198,9 @@ private class Reporter(val vm:MainViewModel,val id:String) {
             true
         }.focusable()) {
             AndroidView(factory={ PlayerView(it).apply { useController=false;this.player=player;isFocusable=false;keepScreenOn=true } },
-                modifier=Modifier.fillMaxSize(),update={
+                modifier=Modifier.align(Alignment.Center).then(if(mode==2 && pixels.width>0 && pixels.height>0)
+                    with(LocalDensity.current) { Modifier.size((pixels.width*pixels.pixelWidthHeightRatio).toDp(),pixels.height.toDp()) }
+                    else Modifier.fillMaxSize()),update={
                     it.resizeMode=when(mode){1->AspectRatioFrameLayout.RESIZE_MODE_FILL;2->AspectRatioFrameLayout.RESIZE_MODE_FIT;else->AspectRatioFrameLayout.RESIZE_MODE_FIT}
                 })
             val inset=viewModel.inset
