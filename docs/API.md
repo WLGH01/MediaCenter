@@ -8,7 +8,7 @@
 
 | 方法与路径 | 参数及行为 |
 | --- | --- |
-| GET /version | 返回 `version`，读取 APP_VERSION，缺省为 1.0.0。用于连通性检查。 |
+| GET /version | 返回 `version`，读取 APP_VERSION，缺省为 2.0.0。用于连通性检查。 |
 | POST /auth/login | 可选 `deviceName`。省略时沿用原登录。设备会话默认 90 天，刷新后滚动延期，由 TV_SESSION_DAYS 配置。 |
 | GET /auth/devices | 当前用户的 `devices`，含 id、name、last_active、expires_at。 |
 | DELETE /auth/devices/:id | 撤销本人设备，返回 `revoked`。 |

@@ -24,7 +24,7 @@ const ids = z.array(id).min(1).max(100);
 const pagination = { page: z.number().int().positive().optional(), limit: z.number().int().min(1).max(100).optional() };
 const rename = z.strictObject({ id, targetId: id.optional(), name: name.optional() }).refine((p) => !!p.targetId !== !!p.name);
 function createServer(actor: string) {
-    const server = new McpServer({ name: 'MediaCenter', version: '1.0.0' });
+    const server = new McpServer({ name: 'MediaCenter', version: '2.0.0' });
     const user = { id: actor, username: 'api', role: 'admin' };
     const invoke = async (run: (c: Context) => Promise<{ status: number; body: unknown }>, params = {}, body = {}, query = {}) => {
         const result = await run({ user, params, body, query: Object.fromEntries(Object.entries(query).map(([k, v]) => [k, String(v)])) });

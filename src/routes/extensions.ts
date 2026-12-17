@@ -16,7 +16,7 @@ const handler =
     async (req, res) => {
         res.status(code).json(await run(req));
     };
-router.get('/version', (_req, res) => res.json({ version: process.env.APP_VERSION || '1.0.0' }));
+router.get('/version', (_req, res) => res.json({ version: process.env.APP_VERSION || '2.0.0' }));
 router.get(
     '/auth/devices',
     apiLimiter,
